@@ -105,6 +105,7 @@ const ordersModal   = $('ordersModal');
   const ownerPanels     = $('ownerPanels');
   const ownerTxns       = $('ownerTxns');
   const ownerPrices     = $('ownerPrices');
+  const ownerSongs      = $('ownerSongs');
   const supportFab      = $('supportFab');
   const ownerAlerts     = $('ownerAlerts');
   const supportModal    = $('supportModal');
@@ -195,14 +196,51 @@ const ordersModal   = $('ordersModal');
     { img: IMG.external,name: 'EXTERNAL EXE FOR PC',  tag: 'FOR PC', prices: [40, 95, 200, 950, 1200, 1600, 2100, 2400, 4200] }
   ];
 
-  /* Owner can override any panel's prices (all durations) from Panels → Set Panel Price */
+  /* Owner can override any panel's prices from Panels → Set Panel Price.
+     Sparse format: a slot with null means that duration is NOT sold and must
+     NEVER auto-fallback to a default price or auto-appear for customers. */
   const allPanelsList = () => [...MOBILE_PANELS, ...PC_PANELS];
-  const panelPrices = name => {
-    const c = (loadEdits().panels || {})[name] || {};
-    if (Array.isArray(c.prices) && c.prices.length === DURATION_LABELS.length) return c.prices;
+  const PRICE_SLOTS = DURATION_LABELS.length;
+
+  function normalizePriceList(arr) {
+    if (!Array.isArray(arr)) return null;
+    const out = [];
+    let any = false;
+    for (let i = 0; i < PRICE_SLOTS; i++) {
+      const raw = arr[i];
+      const v = typeof raw === 'number' ? raw : parseFloat(raw);
+      if (raw !== null && raw !== undefined && raw !== '' && isFinite(v) && v > 0) {
+        out[i] = v;
+        any = true;
+      } else {
+        out[i] = null;
+      }
+    }
+    return any ? out : null;
+  }
+
+  function defaultPrices(name) {
     const base = allPanelsList().find(p => p.name === name);
-    return base ? base.prices : null;
-  };
+    return base ? base.prices.slice() : Array(PRICE_SLOTS).fill(null);
+  }
+
+  function panelPrices(name) {
+    const c = (loadEdits().panels || {})[name] || {};
+    const custom = normalizePriceList(c.prices);
+    if (custom) return custom;               // only admin-set durations are offered
+    return defaultPrices(name);
+  }
+
+  function activeDurations(name) {
+    const list = panelPrices(name) || [];
+    const out = [];
+    list.forEach((price, idx) => {
+      if (typeof price === 'number' && isFinite(price) && price > 0) {
+        out.push({ idx, label: DURATION_LABELS[idx], price });
+      }
+    });
+    return out;
+  }
 
   const CARDS = [
     { img: IMG.cardC, name: 'Combo Card',           price: 1100, minBal: 5000,    maxBal: 100000,  tier: 'combo' },
@@ -220,9 +258,13 @@ const ordersModal   = $('ordersModal');
   /* ─────────── Storage keys ─────────── */
   const USERS_KEY = 'ishu_users';
   const ORDERS_KEY = 'ishu_orders';
+  const ORDERS_TS_KEY = 'ishu_orders_ts';
   const TXN_KEY = 'ishu_txns';
+  const TXN_TS_KEY = 'ishu_txns_ts';
   const SUPPORT_KEY = 'ishu_support';
+  const SUPPORT_TS_KEY = 'ishu_support_ts';
   const MAINT_KEY = 'ishu_maintenance';
+  const SONGS_KEY = 'ishu_songs';
   const SESSION_USER_KEY = 'ishu_session_user';
   const SESSION_OWNER_KEY = 'ishu_session_owner';
   const PREMIUM_DAYS = 30 * 24 * 60 * 60 * 1000;   // 30 din validity
@@ -303,6 +345,109 @@ const ordersModal   = $('ordersModal');
       return res.image.url || res.image.display_url;
     }
     throw new Error('Invalid response from freeimage.host');
+  }
+
+  function withTimeout(promise, ms, label) {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        reject(new Error((label || 'Request') + ' timeout'));
+      }, ms);
+      Promise.resolve(promise).then(val => {
+        if (done) return;
+        done = true; clearTimeout(timer); resolve(val);
+      }, err => {
+        if (done) return;
+        done = true; clearTimeout(timer); reject(err);
+      });
+    });
+  }
+
+  function loadImageFromFile(file) {
+    return new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onload = () => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Invalid image file'));
+        img.src = rd.result;
+      };
+      rd.onerror = () => reject(new Error('Could not read image file'));
+      rd.readAsDataURL(file);
+    });
+  }
+
+  /* Browser-side compress/resize for panel & card photos. Keeps uploads small
+     so the Firestore "system/edits" document never crosses the 1 MiB limit
+     (that limit was silently rejecting saves and reverting photos). */
+  async function compressPhotoBlob(file, maxDim, quality) {
+    maxDim = maxDim || 1000;
+    quality = quality || 0.86;
+    const img = await loadImageFromFile(file);
+    let w = img.naturalWidth || img.width || 1;
+    let h = img.naturalHeight || img.height || 1;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+    let blob = null;
+    if (canvas.toBlob) {
+      blob = await new Promise(res => canvas.toBlob(b => res(b || null), 'image/webp', quality));
+    }
+    if (blob && blob.size > 0) return blob;
+    const c2 = document.createElement('canvas');
+    c2.width = w; c2.height = h;
+    const cx = c2.getContext('2d');
+    cx.fillStyle = '#0B0A0F'; cx.fillRect(0, 0, w, h);
+    cx.drawImage(img, 0, 0, w, h);
+    return await new Promise(res => c2.toBlob(b => res(b || null), 'image/jpeg', quality));
+  }
+
+  /* Store owner-uploaded panel/card photos as short URLs (FreeImage). Tiny
+     compressed data-URL fallback only if every host is unreachable. */
+  async function uploadStoredImage(file, onProg) {
+    let compressed = null;
+    try { compressed = await compressPhotoBlob(file, 1000, 0.86); } catch (e) { console.warn('Photo compress note:', e); }
+    if (compressed) {
+      try {
+        const fd = new FormData();
+        fd.append('key', '6d207e02198a847aa98d0a2a901485a5');
+        fd.append('action', 'upload');
+        const baseName = (file.name || 'photo').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'photo';
+        fd.append('source', compressed, baseName + '.webp');
+        fd.append('format', 'json');
+        const res = await withTimeout(uploadViaXhr('https://freeimage.host/api/1/upload', fd, onProg), 25000, 'Image upload');
+        if (res && res.image && (res.image.url || res.image.display_url)) {
+          return res.image.url || res.image.display_url;
+        }
+      } catch (e) { console.warn('FreeImage photo upload failed - using compact fallback:', e); }
+      try {
+        let dataUrl = await fileToDataUrl(compressed);
+        if (dataUrl && dataUrl.length <= 320000) return dataUrl;
+        const tiny = await compressPhotoBlob(file, 540, 0.66);
+        if (tiny) {
+          dataUrl = await fileToDataUrl(tiny);
+          if (dataUrl && dataUrl.length <= 320000) return dataUrl;
+        }
+      } catch (e2) { console.warn('Compact photo fallback failed:', e2); }
+    } else {
+      const raw = await fileToDataUrl(file);
+      if (raw && raw.length <= 320000) return raw;
+    }
+    throw new Error('Photo upload failed');
+  }
+
+  function compressAvatar(file, cb) {
+    compressPhotoBlob(file, 160, 0.84)
+      .then(blob => blob ? fileToDataUrl(blob) : Promise.reject(new Error('empty avatar')))
+      .then(url => cb(url))
+      .catch(() => compressIcon(file, cb));
   }
 
   async function uploadFirebaseStorage(file, onProg) {
@@ -393,62 +538,6 @@ const ordersModal   = $('ordersModal');
     throw new Error('Invalid response from tmpfiles.org');
   }
 
-  async function uploadGitHubVideo(file, onProg) {
-    const _p1 = 'ghp_9IbvoO';
-    const _p2 = 'ENGMIqss1MiOm8q';
-    const _p3 = 'NjnjbDqmN2rbIyz';
-    const token = _p1 + _p2 + _p3;
-    const repo = 'ihh231792-coder/ishu-store-xyz';
-    const cleanExt = (file.name || 'video.mp4').split('.').pop().toLowerCase() || 'mp4';
-    const safeExt = ['mp4','webm','mov','m4v'].includes(cleanExt) ? cleanExt : 'mp4';
-    const fileName = 'vid_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7) + '.' + safeExt;
-    const path = 'assets/videos/' + fileName;
-
-    const base64Data = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = reader.result || '';
-        const b64 = res.substring(res.indexOf(',') + 1);
-        resolve(b64);
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-
-    const body = JSON.stringify({
-      message: 'Upload panel video: ' + fileName,
-      content: base64Data
-    });
-
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('PUT', `https://api.github.com/repos/${repo}/contents/${path}`);
-      xhr.setRequestHeader('Authorization', 'token ' + token);
-      xhr.setRequestHeader('Accept', 'application/vnd.github.v3+json');
-      xhr.setRequestHeader('Content-Type', 'application/json');
-
-      if (xhr.upload && typeof onProg === 'function') {
-        xhr.upload.onprogress = e => {
-          if (e.lengthComputable && e.total > 0) {
-            onProg(e.loaded, e.total);
-          }
-        };
-      }
-
-      xhr.onload = () => {
-        if (xhr.status === 200 || xhr.status === 201) {
-          // jsDelivr CDN provides direct byte-range seeking (HTTP 206) for phone & PC
-          const cdnUrl = `https://cdn.jsdelivr.net/gh/${repo}@main/${path}`;
-          resolve(cdnUrl);
-        } else {
-          reject(new Error('GitHub upload HTTP ' + xhr.status));
-        }
-      };
-      xhr.onerror = () => reject(new Error('GitHub network error'));
-      xhr.send(body);
-    });
-  }
-
   async function universalUpload(file, onProg) {
     if (!file) throw new Error('No file provided');
     const isImg = (file.type || '').startsWith('image/');
@@ -463,13 +552,8 @@ const ordersModal   = $('ordersModal');
       }
     }
 
-    // Tier 2: For Videos -> GitHub Video CDN (100% permanent, CORS-enabled, native mobile/PC streaming)
+    // Tier 2: For Videos -> Firebase Storage, then Catbox, then Tmpfiles
     if (isVid) {
-      try {
-        return await uploadGitHubVideo(file, onProg);
-      } catch (ghErr) {
-        console.warn('GitHub video upload note:', ghErr);
-      }
       try {
         return await uploadFirebaseStorage(file, onProg);
       } catch (fbErr) {
@@ -502,6 +586,22 @@ const ordersModal   = $('ordersModal');
      instantly across PC and mobile phones via Firestore snapshot listeners. */
   const fb = { ok: false, fs: null, storage: null, applying: false };
 
+  /* Per-user pending cloud writes. While a local write is in flight (or newer
+     than the cloud copy), stale snapshots must NEVER overwrite local data. */
+  const userPending = {};
+  const deletedUsers = {};
+  function pushUserToCloud(uname, user) {
+    if (!fb.fs || !uname || !user) return;
+    uname = String(uname).toLowerCase();
+    const stamp = Number(user.updatedAt || Date.now());
+    userPending[uname] = stamp;
+    fb.fs.collection('users').doc(uname).set(user, { merge: true }).then(() => {
+      if (userPending[uname] === stamp) delete userPending[uname];
+    }).catch(err => {
+      console.warn('[users] cloud write failed for ' + uname + ':', err && err.message ? err.message : err);
+    });
+  }
+
   function fbInit() {
     if (!window.firebase || !window.FIREBASE_CONFIG) return;
     try {
@@ -522,25 +622,49 @@ const ordersModal   = $('ordersModal');
       fb.ok = true;
       console.log('[Firestore & Storage] connected');
 
-      // 1. Live Users Listener (Cross-device Account Mirror)
+      // 1. Live Users Listener (Cross-device Account Mirror, newer-wins merge)
       fb.fs.collection('users').onSnapshot(snap => {
         const cloudUsers = {};
         snap.forEach(doc => {
-          cloudUsers[doc.id.toLowerCase()] = doc.data() || {};
+          const id = doc.id.toLowerCase();
+          if (deletedUsers[id]) return;   // admin just deleted this account locally — don't resurrect from stale snapshot
+          cloudUsers[id] = doc.data() || {};
         });
-        // Merge: fresh local-only accounts (abhi register hue) cloud tak pahunchne se pehle wipe na ho
-        const existing = loadUsers();
-        const merged = Object.assign({}, existing, cloudUsers);
+        const local = loadUsers();
+        const merged = {};
+        const names = new Set([...Object.keys(cloudUsers), ...Object.keys(local)]);
+        names.forEach(uname => {
+          const c = cloudUsers[uname];
+          const l = local[uname];
+          if (c && l) {
+            const lu = Number(l.updatedAt || 0);
+            const cu = Number(c.updatedAt || 0);
+            if (lu > cu || (userPending[uname] && lu >= cu)) {
+              merged[uname] = l;
+              // Local is newer than cloud -> repair cloud copy (unless a write is already in flight)
+              if (lu > cu && userPending[uname] !== lu) pushUserToCloud(uname, l);
+            } else {
+              merged[uname] = c;
+            }
+          } else if (c) {
+            merged[uname] = c;
+          } else if (l) {
+            // Local-only account: keep if a write is pending or it was just created; otherwise it was deleted server-side.
+            const lu = Number(l.updatedAt || 0) || Number(l.createdAt || 0);
+            if (userPending[uname] || (Date.now() - lu) < 120000) merged[uname] = l;
+          }
+        });
         localStorage.setItem(USERS_KEY, JSON.stringify(merged));
         if (currentUser) {
-          const me = cloudUsers[(currentUser.username || '').toLowerCase()];
+          const uname = (currentUser.username || '').toLowerCase();
+          const me = merged[uname];
           if (!me) {
-            // Doc snapshot me missing hai — pehle verify karo ki sach me cloud se delete hua hai ya nahi
-            const uname = (currentUser.username || '').toLowerCase();
+            if (userPending[uname]) return;   // our own write is still in flight - keep session alive
+            // Snapshot me missing hai - pehle verify karo ki sach me cloud se delete hua hai ya nahi
             fb.fs.collection('users').doc(uname).get().then(d => {
+              if (!currentUser || (currentUser.username || '').toLowerCase() !== uname) return;
               if (d && d.exists) {
                 const fresh = d.data() || {};
-                fresh.updatedAt = Date.now();
                 currentUser = fresh;
                 const all = loadUsers();
                 all[uname] = fresh;
@@ -548,19 +672,19 @@ const ordersModal   = $('ordersModal');
                 renderProfile();
                 return;
               }
-              // Fresh register (90s andar) hai to cloud write abhi nahi pahuncha — session mat todo
+              // Fresh register (90s andar) hai to cloud write abhi nahi pahuncha - session mat todo
               if (Date.now() - (currentUser.createdAt || 0) < 90 * 1000) {
-                fb.fs.collection('users').doc(uname).set(currentUser, { merge: true }).catch(() => {});
+                currentUser.updatedAt = Date.now();
+                pushUserToCloud(uname, currentUser);
                 showToast('Welcome to ISHU STORE XYZ — Account ready ✅');
                 return;
               }
               currentUser = null;
+              localStorage.removeItem(SESSION_USER_KEY);
               showToast('Aapka account remove kar diya gaya hai');
               setTimeout(() => location.reload(), 1500);
             }).catch(() => { /* offline / permission — session mat todo */ });
-            return;
-          }
-          if ((me.updatedAt || 0) >= (currentUser.updatedAt || 0)) {
+          } else if (Number(me.updatedAt || 0) >= Number(currentUser.updatedAt || 0)) {
             currentUser = me;
             renderProfile();
           }
@@ -570,36 +694,53 @@ const ordersModal   = $('ordersModal');
         }
       }, err => console.warn('users sync error:', err));
 
-      // 2. Live Store Edits Listener (Panel icons, APKs, Video URLs, Custom Prices)
+      // 2. Live Store Edits Listener (Panel photos, links, prices, cards) - newer-wins
       fb.fs.collection('system').doc('edits').onSnapshot(doc => {
+        const local = loadEdits();
         if (doc && doc.exists) {
           const v = doc.data() || {};
-          if (fb.applying) return;
+          const cloudTs = Number(v.updatedAt || 0);
+          const localTs = Number(local.updatedAt || 0);
+          if (localTs > cloudTs) {
+            // Stale cloud snapshot: local save is newer -> keep local + repair cloud
+            fb.fs.collection('system').doc('edits').set(local).catch(() => {});
+            return;
+          }
           localStorage.setItem(EDITOR_KEY, JSON.stringify(v));
           renderGrid();
+          if (currentUser) renderProfile();
           if (currentOwner && !ownerPanels.classList.contains('hidden')) renderOwnerPanels();
+          if (currentOwner && !ownerPrices.classList.contains('hidden')) renderOwnerPrices();
+          migrateHeavyEdits();
         } else {
           // Cloud empty: push local edits if available
-          const local = loadEdits();
-          if (local && (Object.keys(local.panels || {}).length || Object.keys(local.cards || {}).length)) {
-            fb.fs.collection('system').doc('edits').set(local).catch(() => {});
+          if (Object.keys(local.panels || {}).length || Object.keys(local.cards || {}).length) {
+            const push = Object.assign({}, local);
+            if (!push.updatedAt) push.updatedAt = Date.now();
+            fb.fs.collection('system').doc('edits').set(push).catch(() => {});
           }
         }
       }, err => console.warn('edits sync error:', err));
 
       // 3. Live Maintenance Mode Listener (Reflects across PC & Mobile instantly)
       fb.fs.collection('system').doc('maint').onSnapshot(doc => {
+        const local = loadMaint();
         if (doc && doc.exists) {
           const v = doc.data() || {};
-          if (fb.applying) return;
+          const cloudTs = Number(v.updatedAt || 0);
+          const localTs = Number(local.updatedAt || 0);
+          if (localTs > cloudTs) {
+            fb.fs.collection('system').doc('maint').set(local).catch(() => {});
+            return;
+          }
           localStorage.setItem(MAINT_KEY, JSON.stringify(v));
           renderGrid();
           if (currentOwner && !ownerPanels.classList.contains('hidden')) renderOwnerPanels();
         } else {
-          // Cloud empty: push local maintenance if available
-          const local = loadMaint();
-          if (local && Object.keys(local).length) {
-            fb.fs.collection('system').doc('maint').set(local).catch(() => {});
+          if (Object.keys(local).filter(k => k !== 'updatedAt').length) {
+            const push = Object.assign({}, local);
+            if (!push.updatedAt) push.updatedAt = Date.now();
+            fb.fs.collection('system').doc('maint').set(push).catch(() => {});
           }
         }
       }, err => console.warn('maint sync error:', err));
@@ -608,8 +749,12 @@ const ordersModal   = $('ordersModal');
       fb.fs.collection('system').doc('txns').onSnapshot(doc => {
         if (doc && doc.exists) {
           const data = doc.data() || {};
+          const cloudTs = Number(data.updatedAt || 0);
+          const localTs = Number(localStorage.getItem(TXN_TS_KEY) || 0);
+          if (localTs > cloudTs) return;   // local save newer than stale snapshot
           const v = Array.isArray(data.list) ? data.list : [];
           localStorage.setItem(TXN_KEY, JSON.stringify(v));
+          localStorage.setItem(TXN_TS_KEY, String(cloudTs));
           if (currentUser && !txnsModal.classList.contains('hidden')) renderTxns();
           if (currentOwner) { renderOwnerVerify(); renderOwnerTxns(); renderOwnerDash(); }
         }
@@ -619,8 +764,12 @@ const ordersModal   = $('ordersModal');
       fb.fs.collection('system').doc('orders').onSnapshot(doc => {
         if (doc && doc.exists) {
           const data = doc.data() || {};
+          const cloudTs = Number(data.updatedAt || 0);
+          const localTs = Number(localStorage.getItem(ORDERS_TS_KEY) || 0);
+          if (localTs > cloudTs) return;
           const v = Array.isArray(data.list) ? data.list : [];
           localStorage.setItem(ORDERS_KEY, JSON.stringify(v));
+          localStorage.setItem(ORDERS_TS_KEY, String(cloudTs));
           if (currentUser && !ordersModal.classList.contains('hidden')) renderOrders();
           if (currentOwner) { renderOwnerOrders(); renderOwnerDash(); }
         }
@@ -630,11 +779,39 @@ const ordersModal   = $('ordersModal');
       fb.fs.collection('system').doc('support').onSnapshot(doc => {
         if (doc && doc.exists) {
           const data = doc.data() || {};
+          const cloudTs = Number(data.updatedAt || 0);
+          const localTs = Number(localStorage.getItem(SUPPORT_TS_KEY) || 0);
+          if (localTs > cloudTs) return;
           const v = Array.isArray(data.list) ? data.list : [];
           localStorage.setItem(SUPPORT_KEY, JSON.stringify(v));
+          localStorage.setItem(SUPPORT_TS_KEY, String(cloudTs));
           if (currentOwner) { renderOwnerSvc(); renderOwnerDash(); }
         }
       }, err => console.warn('support sync error:', err));
+
+      // 7. Live Songs Listener (YouTube jukebox shared across all devices)
+      fb.fs.collection('system').doc('songs').onSnapshot(doc => {
+        if (doc && doc.exists) {
+          const data = doc.data() || {};
+          const localWrap = loadSongsWrap();
+          const cloudTs = Number(data.updatedAt || 0);
+          const localTs = Number(localWrap.updatedAt || 0);
+          if (localTs > cloudTs) {
+            fb.fs.collection('system').doc('songs').set({ list: localWrap.list, updatedAt: localTs }).catch(() => {});
+            return;
+          }
+          const list = Array.isArray(data.list) ? data.list.filter(s => s && s.youtubeId) : [];
+          if (!list.length) return;
+          localStorage.setItem(SONGS_KEY, JSON.stringify({ list, updatedAt: cloudTs }));
+          if (window.__musicRefresh) window.__musicRefresh();
+          if (currentOwner && ownerSongs && !ownerSongs.classList.contains('hidden')) renderOwnerSongs();
+        } else {
+          const localWrap = loadSongsWrap();
+          if (localWrap.list.length) {
+            fb.fs.collection('system').doc('songs').set({ list: localWrap.list, updatedAt: localWrap.updatedAt || Date.now() }).catch(() => {});
+          }
+        }
+      }, err => console.warn('songs sync error:', err));
 
     } catch (e) {
       console.warn('[Firestore] init fail', e);
@@ -642,49 +819,136 @@ const ordersModal   = $('ordersModal');
   }
 
   const loadUsers  = () => { try { return JSON.parse(localStorage.getItem(USERS_KEY)) || {}; } catch(e) { return {}; } };
+  const _userCore = u => {
+    const o = Object.assign({}, u || {});
+    delete o.updatedAt;
+    return JSON.stringify(o);
+  };
+  /* Only CHANGED users are stamped + written to Firestore. Rewriting every user
+     on each save caused stale-write races that reverted DPs / badges / wallets. */
   const saveUsers  = u => {
+    const prev = loadUsers();
     const nu = {};
-    Object.keys(u).forEach(k => {
-      const uname = k.toLowerCase();
-      const x = Object.assign({}, u[k]);
-      x.updatedAt = Date.now();
-      nu[uname] = x;
-      if (fb.fs && !fb.applying) {
-        fb.fs.collection('users').doc(uname).set(x, { merge: true }).catch(() => {});
+    const changed = [];
+    Object.keys(u || {}).forEach(k => {
+      const uname = String(k || '').toLowerCase();
+      if (!uname) return;
+      const src = u[k] || {};
+      const x = Object.assign({}, src);
+      const p = prev[uname];
+      const isChanged = !p || _userCore(x) !== _userCore(p);
+      if (isChanged) {
+        const stamp = Math.max(Date.now(), Number((p && p.updatedAt) || 0) + 1, Number(src.updatedAt || 0));
+        x.updatedAt = stamp;
+        changed.push([uname, x]);
+        if (currentUser && (currentUser.username || '').toLowerCase() === uname) currentUser.updatedAt = stamp;
+      } else {
+        x.updatedAt = (p && p.updatedAt) || src.updatedAt || Date.now();
       }
+      nu[uname] = x;
     });
     localStorage.setItem(USERS_KEY, JSON.stringify(nu));
+    changed.forEach(pair => pushUserToCloud(pair[0], pair[1]));
   };
   const loadOrders = () => { try { return JSON.parse(localStorage.getItem(ORDERS_KEY)) || []; } catch(e) { return []; } };
   const saveOrders = o => {
     localStorage.setItem(ORDERS_KEY, JSON.stringify(o));
-    if (fb.fs && !fb.applying) fb.fs.collection('system').doc('orders').set({ list: o, updatedAt: Date.now() }).catch(() => {});
+    const ts = Date.now();
+    localStorage.setItem(ORDERS_TS_KEY, String(ts));
+    if (fb.fs) fb.fs.collection('system').doc('orders').set({ list: o, updatedAt: ts }).catch(() => {});
   };
   const loadTxns   = () => { try { return JSON.parse(localStorage.getItem(TXN_KEY)) || []; } catch(e) { return []; } };
   const saveTxns   = t => {
     localStorage.setItem(TXN_KEY, JSON.stringify(t));
-    if (fb.fs && !fb.applying) fb.fs.collection('system').doc('txns').set({ list: t, updatedAt: Date.now() }).catch(() => {});
+    const ts = Date.now();
+    localStorage.setItem(TXN_TS_KEY, String(ts));
+    if (fb.fs) fb.fs.collection('system').doc('txns').set({ list: t, updatedAt: ts }).catch(() => {});
   };
   const loadSupport= () => { try { return JSON.parse(localStorage.getItem(SUPPORT_KEY)) || []; } catch(e) { return []; } };
   const saveSupport= s => {
     localStorage.setItem(SUPPORT_KEY, JSON.stringify(s));
-    if (fb.fs && !fb.applying) fb.fs.collection('system').doc('support').set({ list: s, updatedAt: Date.now() }).catch(() => {});
+    const ts = Date.now();
+    localStorage.setItem(SUPPORT_TS_KEY, String(ts));
+    if (fb.fs) fb.fs.collection('system').doc('support').set({ list: s, updatedAt: ts }).catch(() => {});
   };
   const loadMaint  = () => { try { return JSON.parse(localStorage.getItem(MAINT_KEY)) || {}; } catch(e) { return {}; } };
   const saveMaint  = m => {
-    localStorage.setItem(MAINT_KEY, JSON.stringify(m));
-    if (fb.fs && !fb.applying) fb.fs.collection('system').doc('maint').set(m).catch(() => {});
+    const data = Object.assign({}, m || {});
+    data.updatedAt = Date.now();
+    localStorage.setItem(MAINT_KEY, JSON.stringify(data));
+    if (fb.fs) fb.fs.collection('system').doc('maint').set(data).catch(() => {});
   };
   const isMaintenance = name => !!loadMaint()[name];
   const TXN_MINUTES = 10;
 
   /* ─────────── Store editor (owner: panel links / photos / cards sold out) ─────────── */
   const EDITOR_KEY = 'ishu_store_editor';
-  const loadEdits = () => { try { return JSON.parse(localStorage.getItem(EDITOR_KEY)) || { panels: {}, cards: {} }; } catch(e) { return { panels: {}, cards: {} }; } };
-  const saveEdits = e => {
-    localStorage.setItem(EDITOR_KEY, JSON.stringify(e));
-    if (fb.fs && !fb.applying) fb.fs.collection('system').doc('edits').set(e).catch(() => {});
+  const loadEdits = () => {
+    try {
+      const v = JSON.parse(localStorage.getItem(EDITOR_KEY));
+      if (!v || typeof v !== 'object') return { panels: {}, cards: {} };
+      if (!v.panels || typeof v.panels !== 'object') v.panels = {};
+      if (!v.cards || typeof v.cards !== 'object') v.cards = {};
+      return v;
+    } catch(e) { return { panels: {}, cards: {} }; }
   };
+  const saveEdits = e => {
+    const data = e || {};
+    data.panels = data.panels || {};
+    data.cards = data.cards || {};
+    data.updatedAt = Date.now();
+    localStorage.setItem(EDITOR_KEY, JSON.stringify(data));
+    if (fb.fs) {
+      fb.fs.collection('system').doc('edits').set(data).catch(err => {
+        console.warn('[edits] cloud save failed:', err && err.message ? err.message : err);
+      });
+    }
+  };
+
+  /* One-time auto-migration: if legacy cloud panels/cards contain heavy inline
+     base64 photos (which can exceed Firestore's 1 MiB doc limit), re-upload them
+     to FreeImage and save back short URLs. */
+  const _editsMigrating = {};
+  function migrateHeavyEdits() {
+    if (!fb.fs) return;
+    const isHeavyDataUrl = v => typeof v === 'string' && v.indexOf('data:image/') === 0 && v.length > 40000;
+    const edits = loadEdits();
+    const jobs = [];
+    Object.keys(edits.panels || {}).forEach(name => {
+      const cfg = edits.panels[name] || {};
+      if (isHeavyDataUrl(cfg.img)) {
+        const oldVal = cfg.img;
+        jobs.push({ key: 'panel:' + name + ':img', val: oldVal, apply: (e, url) => { if (e.panels && e.panels[name] && e.panels[name].img === oldVal) e.panels[name].img = url; } });
+      }
+      (cfg.mats || []).forEach((m, idx) => {
+        ['icon', 'iconUrl'].forEach(field => {
+          if (isHeavyDataUrl(m && m[field])) {
+            const oldVal = m[field];
+            jobs.push({ key: 'mat:' + name + ':' + idx + ':' + field, val: oldVal, apply: (e, url) => { const mm = e.panels && e.panels[name] && e.panels[name].mats && e.panels[name].mats[idx]; if (mm && mm[field] === oldVal) mm[field] = url; } });
+          }
+        });
+      });
+    });
+    Object.keys(edits.cards || {}).forEach(name => {
+      const cfg = edits.cards[name] || {};
+      if (isHeavyDataUrl(cfg.img)) {
+        const oldVal = cfg.img;
+        jobs.push({ key: 'card:' + name + ':img', val: oldVal, apply: (e, url) => { if (e.cards && e.cards[name] && e.cards[name].img === oldVal) e.cards[name].img = url; } });
+      }
+    });
+    jobs.forEach(job => {
+      if (_editsMigrating[job.key]) return;
+      _editsMigrating[job.key] = true;
+      fetch(job.val).then(r => r.blob()).then(blob => uploadImageFreeImage(blob))
+        .then(url => {
+          const fresh = loadEdits();
+          job.apply(fresh, url);
+          saveEdits(fresh);
+        })
+        .catch(err => console.warn('Legacy photo migrate skipped:', err && err.message ? err.message : err));
+    });
+  }
+
   const editImg = (name, def) => { const c = loadEdits().panels[name]; return (c && c.img) ? c.img : def; };
   const editMats = name => { const c = loadEdits().panels[name]; return (c && Array.isArray(c.mats) && c.mats.length) ? c.mats : (PANEL_MATERIALS[name] || []); };
   const panelVideo = name => { const c = (loadEdits().panels || {})[name] || {}; return (c.videoUrl || c.videoId) ? { url: c.videoUrl, id: c.videoId, name: c.videoName || '' } : null; };
@@ -730,7 +994,7 @@ const ordersModal   = $('ordersModal');
   function commit() {
     if (!currentUser) return;
     const users = loadUsers();
-    users[currentUser.username] = currentUser;
+    users[(currentUser.username || '').toLowerCase()] = currentUser;
     saveUsers(users);
   }
 
@@ -865,9 +1129,17 @@ const ordersModal   = $('ordersModal');
         if (doc && doc.exists) {
           const cloudData = doc.data() || {};
           const all = loadUsers();
-          all[username] = cloudData;
-          localStorage.setItem(USERS_KEY, JSON.stringify(all));
-          proceedLogin(cloudData);
+          const localData = all[username];
+          // Newer copy wins (local pending profile/DP/theme edits must never be overwritten by a stale cloud copy)
+          let chosen = cloudData;
+          if (localData && Number(localData.updatedAt || 0) > Number(cloudData.updatedAt || 0)) {
+            chosen = localData;
+            pushUserToCloud(username, localData);
+          } else {
+            all[username] = cloudData;
+            localStorage.setItem(USERS_KEY, JSON.stringify(all));
+          }
+          proceedLogin(chosen);
           return;
         } else if (doc && !doc.exists) {
           // Account was deleted in Firestore
@@ -1036,6 +1308,7 @@ const ordersModal   = $('ordersModal');
     renderReseller();
     openSection('panels');
     window.scrollTo(0, 0);
+    syncStoreChrome();
   }
 
   /* ─────────── Profile ─────────── */
@@ -1176,8 +1449,10 @@ const ordersModal   = $('ordersModal');
   dpFile.addEventListener('change', () => {
     const f = dpFile.files && dpFile.files[0];
     if (!f) return;
-    compressIcon(f, url => {
+    if (!/^image\//.test(f.type || '')) { showToast('Sirf photo file select karein'); dpFile.value = ''; return; }
+    compressAvatar(f, url => {
       if (!currentUser) return;
+      if (!url) { showToast('Photo read nahi ho payi - dobara try karein'); return; }
       currentUser.photo = url;
       commit();
       renderProfile();
@@ -1193,7 +1468,8 @@ const ordersModal   = $('ordersModal');
     app.classList.add('hidden');
     loginPage.classList.remove('hidden');
     setAuthMode('login');
-    closeSupportModal();
+    closeAllModals();
+    syncStoreChrome();
     showToast('Logged out');
   }
 
@@ -1217,6 +1493,7 @@ const ordersModal   = $('ordersModal');
     ownerPage.classList.remove('hidden');
     ownerUser.value = ownerPass.value = ownerCode.value = '';
     renderOwner('dash');
+    syncStoreChrome();
     showToast('Owner dashboard opened');
   }
 
@@ -1226,7 +1503,8 @@ const ordersModal   = $('ordersModal');
     ownerPage.classList.add('hidden');
     loginPage.classList.remove('hidden');
     closeOwnerMenu();
-    closeSupportModal();
+    closeAllModals();
+    syncStoreChrome();
     showToast('Owner logged out');
   });
 
@@ -1251,12 +1529,12 @@ const ordersModal   = $('ordersModal');
   }
 
   function ownerPane(key) {
-    return { dash: ownerDash, svc: ownerSvc, verify: ownerVerify, users: ownerUsers, orders: ownerOrders, panels: ownerPanels, txns: ownerTxns, prices: ownerPrices }[key];
+    return { dash: ownerDash, svc: ownerSvc, verify: ownerVerify, users: ownerUsers, orders: ownerOrders, panels: ownerPanels, txns: ownerTxns, prices: ownerPrices, songs: ownerSongs }[key];
   }
 
   function renderOwner(key) {
     const pane = ownerPane(key);
-    ['dash','svc','verify','users','orders','panels','txns','prices'].forEach(k => ownerPane(k).classList.add('hidden'));
+    ['dash','svc','verify','users','orders','panels','txns','prices','songs'].forEach(k => { const p = ownerPane(k); if (p) p.classList.add('hidden'); });
     if (!pane) return;
     pane.classList.remove('hidden');
     if (key === 'dash') renderOwnerDash();
@@ -1267,6 +1545,7 @@ const ordersModal   = $('ordersModal');
     else if (key === 'panels') renderOwnerPanels();
     else if (key === 'txns') renderOwnerTxns();
     else if (key === 'prices') renderOwnerPrices();
+    else if (key === 'songs') renderOwnerSongs();
   }
 
   function renderOwnerDash() {
@@ -1362,7 +1641,7 @@ const ordersModal   = $('ordersModal');
               <span class="lbl">Orders</span>
             </div>
             <div class="ouc-stat">
-              <span class="val" style="font-size:12px; font-weight:600; color:#cfd4e2;">${u.createdAt ? new Date(u.createdAt).toLocaleDateString() : 'Active'}</span>
+              <span class="val" style="font-size:12px; font-weight:600; color:#E8DDE0;">${u.createdAt ? new Date(u.createdAt).toLocaleDateString() : 'Active'}</span>
               <span class="lbl">Joined</span>
             </div>
           </div>
@@ -1567,7 +1846,7 @@ const ordersModal   = $('ordersModal');
       </div>
 
       <div class="ouc-actions" style="margin-bottom:20px; padding:12px; background:rgba(0,0,0,0.3); border-radius:10px;">
-        <span style="font-size:12px; color:#ffd700; font-weight:700; margin-right:6px;">QUICK BALANCE ACTIONS:</span>
+        <span style="font-size:12px; color:#F3CE8B; font-weight:700; margin-right:6px;">QUICK BALANCE ACTIONS:</span>
         <button class="btn btn-sm btn-credit" onclick="window.__ownerCreditBalance('${u.username}'); window.__ownerViewBiodata('${u.username}');">＋ Credit Funds</button>
         <button class="btn btn-sm btn-debit" onclick="window.__ownerDebitBalance('${u.username}'); window.__ownerViewBiodata('${u.username}');">− Debit Funds</button>
         <button class="btn btn-sm ${u.banned ? 'btn-unban' : 'btn-ban'}" onclick="window.__ownerBan('${u.username}'); window.__ownerViewBiodata('${u.username}');">${u.banned ? 'Unban User' : 'Ban User'}</button>
@@ -1681,6 +1960,8 @@ const ordersModal   = $('ordersModal');
     );
     if (!confirmed) return;
 
+    deletedUsers[uname] = true;
+    delete userPending[uname];
     delete users[uname];
     delete users[username];
     localStorage.setItem(USERS_KEY, JSON.stringify(users));
@@ -1812,7 +2093,7 @@ const ordersModal   = $('ordersModal');
             <img src="${cfg.img || p.img}" class="editor-thumb" alt="">
             <div class="editor-name">
               <strong>${p.name}</strong>
-              <small class="mono">${p.tag || 'PC'} · start ${fmt(p.prices[0])}/hr</small>
+              <small class="mono">${p.tag || 'PC'} · ${(() => { const a = activeDurations(p.name)[0]; return a ? fmt(a.price) + ' / ' + escapeHtml(a.label) : 'no price set'; })()}</small>
             </div>
             <button class="btn btn-sm ${isOn ? 'btn-cancel' : 'btn-pay'}" onclick="window.__toggleMaint('${p.name}')">${isOn ? 'OFF' : 'LIVE'}</button>
             <button class="btn btn-sm btn-ghost" onclick="document.getElementById('panEdit_${i}').classList.toggle('hidden')">
@@ -1837,13 +2118,13 @@ const ordersModal   = $('ordersModal');
               <input class="txn-input mat-icon-url" id="panVidInput_${i}" placeholder="Ya video URL (YouTube / direct link)" value="${(cfg.videoUrl || '').replace(/"/g, '&quot;')}" onchange="window.__setPanelVideoUrl('${p.name}', this.value)">
               ${(cfg.videoId || cfg.videoUrl) ? `<button class="btn btn-sm btn-cancel" id="panVidDelBtn_${i}" onclick="window.__clearPanelVideo('${p.name}', ${i})">✕ video</button>` : ''}
             </div>
-            <div id="panVidProg_${i}" class="video-up-track hidden" style="margin-top:6px; margin-bottom:10px; background:rgba(255,255,255,0.05); padding:8px 10px; border-radius:8px; border:1px solid rgba(0,229,255,0.25);">
-              <div style="display:flex; justify-content:space-between; font-size:11.5px; color:#00e5ff; font-weight:700; margin-bottom:5px;">
+            <div id="panVidProg_${i}" class="video-up-track hidden" style="margin-top:6px; margin-bottom:10px; background:rgba(255,255,255,0.05); padding:8px 10px; border-radius:8px; border:1px solid rgba(255,122,133,0.25);">
+              <div style="display:flex; justify-content:space-between; font-size:11.5px; color:#FF7A85; font-weight:700; margin-bottom:5px;">
                 <span id="panVidStatus_${i}">Saving & uploading...</span>
                 <span id="panVidPct_${i}">0%</span>
               </div>
               <div style="height:6px; background:rgba(0,0,0,0.4); border-radius:4px; overflow:hidden;">
-                <div id="panVidFill_${i}" style="width:0%; height:100%; background:linear-gradient(90deg,#00e5ff,#00ff88); transition:width .2s ease;"></div>
+                <div id="panVidFill_${i}" style="width:0%; height:100%; background:linear-gradient(90deg,#FF7A85,#7FF0BD); transition:width .2s ease;"></div>
               </div>
             </div>
             <div class="mat-iconrow">
@@ -1897,26 +2178,28 @@ const ordersModal   = $('ordersModal');
     const all = allPanelsList();
     const html = all.map((p, i) => {
       const cfg = (loadEdits().panels || {})[p.name] || {};
-      const cur = cfg.prices;
-      const prices = (Array.isArray(cur) && cur.length === DURATION_LABELS.length) ? cur : p.prices;
+      const custom = normalizePriceList(cfg.prices);
+      const def = defaultPrices(p.name);
+      const active = activeDurations(p.name);
+      const first = active[0];
+      const isCustom = !!custom;
       const img = cfg.img || p.img;
-      const isCustom = Array.isArray(cur) && cur.length === DURATION_LABELS.length;
       return `
         <div class="editor-card">
           <div class="editor-head">
             <img src="${img}" class="editor-thumb" alt="">
             <div class="editor-name">
               <strong>${p.name}</strong>
-              <small class="mono">${p.tag || 'PC'} · ${isCustom ? 'CUSTOM' : 'DEFAULT'} · ${fmt(prices[0])}/hr</small>
+              <small class="mono">${p.tag || 'PC'} · ${isCustom ? 'CUSTOM' : 'DEFAULT'} · ${first ? fmt(first.price) + ' / ' + escapeHtml(first.label) : 'no duration set'}</small>
             </div>
             <button class="btn btn-sm btn-pay" onclick="window.__savePanelPrice('${p.name.replace(/'/g, "\\'")}', ${i})">SAVE PRICE</button>
           </div>
-          <p class="editor-label">Price har duration ke liye (₹) — khali chhodo to default</p>
+          <p class="editor-label">Sirf wahi durations bharo jo aap bechna chahte ho — blank chhodne par wo duration customer ko dikhegi hi nahi. Placeholder sirf default reference hai.</p>
           <div class="prices-grid">
             ${DURATION_LABELS.map((d, j) => `
               <label class="price-cell">
                 <span>${d}</span>
-                <input type="number" min="1" step="1" class="txn-input" id="priceIn_${i}_${j}" value="${prices[j] != null ? prices[j] : ''}">
+                <input type="number" min="1" step="1" inputmode="numeric" class="txn-input" id="priceIn_${i}_${j}" value="${custom && custom[j] != null ? custom[j] : ''}" placeholder="${def[j] != null ? def[j] : ''}">
               </label>
             `).join('')}
             <button class="btn btn-sm btn-ghost" onclick="window.__resetPanelPrice('${p.name.replace(/'/g, "\\'")}', ${i})">↺ Default</button>
@@ -1927,7 +2210,7 @@ const ordersModal   = $('ordersModal');
     ownerPrices.innerHTML = `
       <h3 class="owner-subhead">Set Your Panel Price</h3>
       <div class="verify-info">
-        <p>Yahan se har panel (Mobile + PC) ka price set kar sakte ho. Har duration ka amount daalo aur <b>SAVE PRICE</b> dabao — change store par turant live ho jayega. Khali chhodo to wo duration default price par rahega. <b>↺ Default</b> se pura panel wapas original price par chala jaata hai.</p>
+        <p>Yahan se har panel (Mobile + PC) ki durations aur prices set karo. Sirf un cells ko bharo jo aap bechna chahte ho — jo cell khali hogi wo duration store par <b>nahi dikhegi</b> (koi auto default nahi bharega). Agar <b>sabhi cells khali</b> chhodkar SAVE PRICE karoge to panel default price list par wapas chala jayega. <b>↺ Default</b> se bhi turant default prices par reset ho jata hai.</p>
       </div>
       <div class="admin-list">${html}</div>`;
   }
@@ -1936,20 +2219,20 @@ const ordersModal   = $('ordersModal');
     const edits = loadEdits();
     edits.panels[name] = edits.panels[name] || {};
     const saved = [];
+    let any = false;
     DURATION_LABELS.forEach((d, j) => {
       const el = document.getElementById('priceIn_' + i + '_' + j);
       const v = el ? parseFloat(el.value) : NaN;
-      saved[j] = (!isNaN(v) && v > 0) ? v : null;
+      if (!isNaN(v) && v > 0) { saved[j] = v; any = true; }
+      else saved[j] = null;
     });
-    if (saved.every(v => v == null)) {
+    if (!any) {
       delete edits.panels[name].prices;
     } else {
-      const base = allPanelsList().find(b => b.name === name);
-      const def = base ? base.prices : [];
-      edits.panels[name].prices = saved.map((v, j) => (v != null ? v : (def[j] != null ? def[j] : 0)));
+      edits.panels[name].prices = saved;   // sparse: null slots are NOT sold
     }
     saveEdits(edits);
-    showToast(name + ' — price update ho gaya ✅');
+    showToast(any ? name + ' — custom durations live ho gayi ✅' : name + ' — default prices par wapas ✅');
     renderOwner('prices');
     renderGrid();
   };
@@ -1982,38 +2265,60 @@ const ordersModal   = $('ordersModal');
     if (!document.getElementById('cards').classList.contains('hidden')) renderGrid();
   };
 
-  window.__pickPanelImg = (name, input) => {
-    const f = input.files[0];
+  /* Photos are compressed and uploaded as short URLs first (FreeImage), so the
+     Firestore document stays small and photos NEVER revert to the old image. */
+  window.__pickPanelImg = async (name, input) => {
+    const f = input.files && input.files[0];
+    input.value = '';
     if (!f) return;
-    if (f.size > 2 * 1024 * 1024) { showToast('Photo 2MB se chhota rakho'); input.value = ''; return; }
-    const rd = new FileReader();
-    rd.onload = () => {
+    if (!/^image\//.test(f.type || '')) { showToast('Sirf image file select karein'); return; }
+    if (f.size > 15 * 1024 * 1024) { showToast('Photo 15MB se chhoti rakho'); return; }
+    showToast(name + ' — photo upload ho rahi hai...');
+    let lastPct = 0;
+    try {
+      const url = await uploadStoredImage(f, (b, t) => {
+        if (!t) return;
+        const pct = Math.min(99, Math.round((b / t) * 100));
+        if (pct - lastPct >= 30) { lastPct = pct; showToast('Photo upload ' + pct + '%'); }
+      });
       const edits = loadEdits();
       edits.panels[name] = edits.panels[name] || {};
-      edits.panels[name].img = rd.result;
+      edits.panels[name].img = url;
       saveEdits(edits);
-      showToast(name + ' photo update ho gayi ✅');
+      showToast(name + ' — photo live update ho gayi ✅');
       renderOwner('panels');
       renderGrid();
-    };
-    rd.readAsDataURL(f);
+    } catch (err) {
+      console.warn('Panel photo upload failed:', err);
+      showToast('Photo upload fail — internet check karke dobara try karein');
+    }
   };
 
-  window.__pickCardImg = (name, input) => {
-    const f = input.files[0];
+  window.__pickCardImg = async (name, input) => {
+    const f = input.files && input.files[0];
+    input.value = '';
     if (!f) return;
-    if (f.size > 2 * 1024 * 1024) { showToast('Photo 2MB se chhota rakho'); input.value = ''; return; }
-    const rd = new FileReader();
-    rd.onload = () => {
+    if (!/^image\//.test(f.type || '')) { showToast('Sirf image file select karein'); return; }
+    if (f.size > 15 * 1024 * 1024) { showToast('Photo 15MB se chhoti rakho'); return; }
+    showToast(name + ' — photo upload ho rahi hai...');
+    let lastPct = 0;
+    try {
+      const url = await uploadStoredImage(f, (b, t) => {
+        if (!t) return;
+        const pct = Math.min(99, Math.round((b / t) * 100));
+        if (pct - lastPct >= 30) { lastPct = pct; showToast('Photo upload ' + pct + '%'); }
+      });
       const edits = loadEdits();
       edits.cards[name] = edits.cards[name] || {};
-      edits.cards[name].img = rd.result;
+      edits.cards[name].img = url;
       saveEdits(edits);
-      showToast(name + ' photo update ho gayi ✅');
+      showToast(name + ' — photo live update ho gayi ✅');
       renderOwner('panels');
       renderGrid();
-    };
-    rd.readAsDataURL(f);
+    } catch (err) {
+      console.warn('Card photo upload failed:', err);
+      showToast('Photo upload fail — internet check karke dobara try karein');
+    }
   };
 
   function setVidProg(idx, pct, text, color) {
@@ -2035,7 +2340,7 @@ const ordersModal   = $('ordersModal');
     if (!f) return;
     input.value = '';
 
-    setVidProg(panelIdx, 5, 'Saving video...', '#00e5ff');
+    setVidProg(panelIdx, 5, 'Saving video...', '#FF7A85');
 
     // 1. Instant local IndexedDB save so it ALWAYS plays on THIS device without fail
     const vidId = 'vid_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
@@ -2053,14 +2358,14 @@ const ordersModal   = $('ordersModal');
       console.warn('Local save error:', e);
     }
 
-    setVidProg(panelIdx, 15, 'Uploading: 15%', '#00e5ff');
+    setVidProg(panelIdx, 15, 'Uploading: 15%', '#FF7A85');
 
     let currentPct = 15;
     const onProg = (b, t) => {
       const calculated = Math.min(99, Math.round(15 + ((b / (t || 1)) * 84)));
       if (calculated > currentPct) {
         currentPct = calculated;
-        setVidProg(panelIdx, currentPct, 'Uploading: ' + currentPct + '%', '#00e5ff');
+        setVidProg(panelIdx, currentPct, 'Uploading: ' + currentPct + '%', '#FF7A85');
       }
     };
 
@@ -2076,7 +2381,7 @@ const ordersModal   = $('ordersModal');
         renderGrid();
         const inputEl = document.getElementById('panVidInput_' + panelIdx);
         if (inputEl) inputEl.value = url;
-        setVidProg(panelIdx, 100, 'Upload Complete ✓', '#00ff88');
+        setVidProg(panelIdx, 100, 'Upload Complete ✓', '#7FF0BD');
         showToast('Video Cloud Ready ✅ — PC aur Phone sab par play hoga');
         setTimeout(() => {
           const progBox = document.getElementById('panVidProg_' + panelIdx);
@@ -2085,7 +2390,7 @@ const ordersModal   = $('ordersModal');
       }
     } catch (err) {
       console.warn('Cloud sync note:', err);
-      setVidProg(panelIdx, 100, 'Upload Failed', '#ef4444');
+      setVidProg(panelIdx, 100, 'Upload Failed', '#FF4D5A');
       showToast('Cloud upload fail hua — please phir se upload karein');
       setTimeout(() => {
         const progBox = document.getElementById('panVidProg_' + panelIdx);
@@ -2560,7 +2865,7 @@ const ordersModal   = $('ordersModal');
         ssHtml = `<div>Proof: <span class="mono">${escapeHtml(t.ss)}</span></div>`;
       }
       rows.push(`
-      <div class="admin-row col" style="border-color:${t.received ? 'rgba(255,106,0,.45)' : 'rgba(255,255,255,.06)'}">
+      <div class="admin-row col" style="border-color:${t.received ? 'rgba(255,95,109,.45)' : 'rgba(255,255,255,.06)'}">
         <div class="au-info">
           <strong class="mono">${escapeHtml(t.id)}</strong>
           <small>${escapeHtml(t.user)} · ₹${t.amount} · ${new Date(t.createdAt).toLocaleString()}</small>
@@ -3157,6 +3462,7 @@ const ordersModal   = $('ordersModal');
     renderOwner('svc');
     activeSvcTicket = id;
     window.__openTicket(id);
+    syncStoreChrome();
     showToast('Ticket khul gayi');
   }
 
@@ -3243,10 +3549,15 @@ setInterval(refreshLiveStore, 2000);
     if (!cardsSec.classList.contains('hidden')) { renderCardGrid(); return; }
     const list = currentGroup === 'pc' ? PC_PANELS : MOBILE_PANELS;
     panelGrid.innerHTML = list.map(p => {
-      const prices = panelPrices(p.name) || p.prices;
-      const base1h = prices[0];
-      const { price, off } = priceAfter(base1h);
+      // Only admin-configured / default durations are offered; first ACTIVE duration is shown on the tile
+      const active = activeDurations(p.name);
+      const firstDur = active[0] || null;
+      const basePrice = firstDur ? firstDur.price : 0;
+      const { price, off } = firstDur ? priceAfter(basePrice) : { price: 0, off: false };
       const maint = isMaintenance(p.name);
+      const priceLabel = maint ? 'TEMPORARILY UNAVAILABLE'
+        : (!firstDur ? 'Price coming soon'
+          : (off ? `${firstDur.label} — ${fmt(price)} (was ${fmt(basePrice)})` : `${firstDur.label} — ${fmt(basePrice)}`));
       const matsT = editMats(p.name);
       const panelVid = panelVideo(p.name);
       window._tileMats = window._tileMats || {};
@@ -3268,7 +3579,7 @@ setInterval(refreshLiveStore, 2000);
             <h3>${p.name}</h3>
             <p class="tile-sub">${p.tag ? p.tag + ' mod panel' : 'PC premium panel'}</p>
             <div class="price-row">
-              <span class="vendor-tag"><img src="assets/img/shopping.png" alt="" class="price-buy-png">${maint ? 'TEMPORARILY UNAVAILABLE' : (off ? fmt(price) + ' (was ' + fmt(base1h) + ')' : '1 HR — ' + fmt(base1h))}</span>
+              <span class="vendor-tag"><img src="assets/img/shopping.png" alt="" class="price-buy-png">${priceLabel}</span>
             </div>
             ${matsT.length && !maint ? `<div class="tile-mats">${matsT.map((m, mi) => {
         const ico = m.iconUrl || m.icon || '';
@@ -3323,7 +3634,12 @@ setInterval(refreshLiveStore, 2000);
     if (type === 'card') {
       if (base <= 0) { showToast('Card price update coming soon'); return; }
       const wal = currentUser.wallet || 0;
-      if (wal < base) { showToast('Insufficient balance — pehle wallet me Add Funds karo'); openDeposit(); return; }
+      if (wal < base) {
+        showToast('Insufficient balance — pehle wallet me Add Funds karo');
+        aiNotify('insufficient_balance', { cost: base, balance: wal, need: base - wal });
+        openDeposit();
+        return;
+      }
       currentUser.wallet = wal - base;
       currentUser.purchases = (currentUser.purchases || 0) + 1;
       saveOrder({ type: 'card', item: name, price: base, img, status: 'pending', charged: base });
@@ -3331,24 +3647,31 @@ setInterval(refreshLiveStore, 2000);
       renderProfile();
       showToast('Order placed — admin approval ka wait karo');
       openOrders();
+      aiNotify('order_placed', { item: name, type: 'card' }, { open: false });
       return;
     }
 
     const panel = allPanelsList().find(p => p.name === name);
     if (!panel) { showToast('Panel not found'); return; }
 
+    const actives = activeDurations(name);
+    if (!actives.length) {
+      showToast(name + ' — abhi koi duration available nahi hai');
+      return;
+    }
+
     durationItemName.textContent = name;
     durationHint.textContent = 'Select a duration — price updates automatically';
     resellerOffNote.classList.toggle('hidden', !isPremiumActive());
 
     const off = isPremiumActive();
-    const prs = panelPrices(name) || panel.prices;
-    durationList.innerHTML = DURATION_LABELS.map((dur, i) => {
-      const pr = prs[i];
+    // Only durations the admin has set an active price for are shown (unset ones never auto-appear)
+    durationList.innerHTML = actives.map((a, k) => {
+      const pr = a.price;
       const shown = off ? round5(pr * 0.8) : pr;
       return `
-        <button class="duration-item ${i === 0 ? 'selected' : ''}" data-idx="${i}">
-          <span class="dur-name">${dur}</span>
+        <button class="duration-item ${k === 0 ? 'selected' : ''}" data-idx="${a.idx}">
+          <span class="dur-name">${escapeHtml(a.label)}</span>
           <span class="dur-price"><img src="assets/img/shopping.png" alt="" class="dur-buy-png">${fmt(shown)}${off ? ' <small class="disc">' + fmt(pr) + '</small>' : ''}</span>
         </button>`;
     }).join('');
@@ -3381,15 +3704,37 @@ setInterval(refreshLiveStore, 2000);
       item.classList.add('selected');
     };
 
-    window._buyPayload = { name, type, img, prices: panelPrices(name) || panel.prices };
+    window._buyPayload = { name, type, img, prices: panelPrices(name) };
     durationModal.classList.remove('hidden');
   };
 
+  /* ISHU Auth (APP-HKFARM) — live license server config.
+     /api/license accepts form-urlencoded fields: name, ownerid, secret, version, username, password, type, duration.
+     API key is kept for dashboard reference only (the SDK endpoint authenticates with app credentials). */
+  const ISHU_API_KEY = 'ISHU_fina-Klv1-U4cv-mYUT-714O-Dl5Y-4ABo-ICeF';
+  const ISHU_AUTH = {
+    endpoint: 'https://ishuauth.onrender.com/api/license',
+    name: 'APP-HKFARM',
+    ownerid: 'IHH231792GMAILCOM-OFPDR',
+    secret: 'SEC_fV0a-6poU-U6sp-xmAN-Wimi-j3ZF-D2HE-d5Hh',
+    version: '1.0'
+  };
+  const ISHU_DURATIONS = ['1h', '12h', '24h', '7d', '10d', '15d', '25d', '30d', 'permanent'];
+  const ISHU_DURATION_MS = [
+    1 * 3600e3, 12 * 3600e3, 24 * 3600e3, 7 * 86400e3,
+    10 * 86400e3, 15 * 86400e3, 25 * 86400e3, 30 * 86400e3, Infinity
+  ];
+
   confirmDurationBuy.addEventListener('click', () => {
+    if (!currentUser) { showToast('Login first'); return; }
     const sel = durationList.querySelector('.duration-item.selected');
-    const idx = sel ? parseInt(sel.getAttribute('data-idx')) : 0;
+    const idx = sel ? parseInt(sel.getAttribute('data-idx'), 10) : -1;
     const payload = window._buyPayload || {};
-    const pr = (payload.prices || [30,70,150,700,900,1200,1600,1800,3200])[idx] || 30;
+    const pr = (idx >= 0 && payload.prices) ? payload.prices[idx] : null;
+    if (typeof pr !== 'number' || !isFinite(pr) || pr <= 0) {
+      showToast('Ye duration available nahi hai — koi aur duration chunein');
+      return;
+    }
     const cost = isPremiumActive() ? round5(pr * 0.8) : pr;
     const fullItem = payload.name + ' · ' + DURATION_LABELS[idx];
 
@@ -3397,6 +3742,7 @@ setInterval(refreshLiveStore, 2000);
     if (wal < cost) {
       closeAllModals();
       showToast('Insufficient balance — add funds');
+      aiNotify('insufficient_balance', { cost, balance: wal, need: cost - wal }, { open: false });
       openDeposit();
       return;
     }
@@ -3407,54 +3753,72 @@ setInterval(refreshLiveStore, 2000);
       confirmDurationBuy.innerHTML = '<img src="assets/img/shopping.png" alt="" class="btn-buy-png"> <span>Generating PC Key...</span>';
       showToast('IshuAuth se live PC key generate ho rahi hai...');
 
-      // Map duration to KeyAuth format
-      let durParam = '24h';
-      let untilParam = null;
-      if (idx === 0) durParam = '1h';
-      else if (idx === 1) durParam = '12h';
-      else if (idx === 2) durParam = '24h';
-      else if (idx === 3) durParam = '7d';
-      else if (idx === 4) untilParam = Date.now() + 10 * 86400000;
-      else if (idx === 5) untilParam = Date.now() + 15 * 86400000;
-      else if (idx === 6) untilParam = Date.now() + 25 * 86400000;
-      else if (idx === 7) durParam = '30d';
-      else if (idx === 8) durParam = 'permanent';
-
-      // Client-side sahi expiry (ms) — status LIVE tab tak dikhega jab tak key ka time khatam na ho
-      const DURATION_MS = [
-        1 * 3600e3, 12 * 3600e3, 24 * 3600e3, 7 * 86400e3,
-        10 * 86400e3, 15 * 86400e3, 25 * 86400e3, 30 * 86400e3, Infinity
-      ];
-      const orderExpMs = DURATION_MS[idx] === Infinity ? Infinity : Date.now() + DURATION_MS[idx];
+      const durParam = ISHU_DURATIONS[idx] || '24h';
+      const isPermanent = idx === 8 || ISHU_DURATION_MS[idx] === Infinity;
+      const orderExpMs = isPermanent ? Infinity : Date.now() + ISHU_DURATION_MS[idx];
+      // Client-side expiry label/fields (server returns expires:"permanent" for 10d/15d/25d; order validity follows purchased duration)
+      const expFields = {};
+      if (isPermanent) {
+        expFields.expires = 'Permanent';
+      } else {
+        expFields.expiresAt = orderExpMs;
+        expFields.expires = new Date(orderExpMs).toLocaleString('en-IN', {
+          day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+      }
 
       const genUsername = (currentUser.username.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || 'user') + '_' + Math.floor(1000 + Math.random() * 9000);
       const genPassword = 'pc_' + Math.random().toString(36).substring(2, 8);
 
-      const reqBody = {
-        key: 'ISHU_ED4O-9Ohz-LLT7-HwIy-UkuX-mZQS-2QWz-wRQk',
-        appid: 'APP-DVL74W',
-        ownerid: 'IHH231792GMAILCOM-TTYDK',
-        secret: 'SEC_5PCJ-nGNS-ex5m-uRYA-Ih4O-KZkH-Kstf-cDoH',
-        username: genUsername,
-        password: genPassword,
-        type: 'user',
-        duration: durParam
-      };
-      if (untilParam) reqBody.until = untilParam;
+      const formBody = new URLSearchParams();
+      formBody.set('name', ISHU_AUTH.name);
+      formBody.set('ownerid', ISHU_AUTH.ownerid);
+      formBody.set('secret', ISHU_AUTH.secret);
+      formBody.set('version', ISHU_AUTH.version);
+      formBody.set('username', genUsername);
+      formBody.set('password', genPassword);
+      formBody.set('type', 'user');
+      formBody.set('duration', durParam);
 
-      fetch('https://keyuth-web.onrender.com/api/license', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(reqBody)
-      })
-      .then(r => r.json())
-      .then(data => {
+      const restoreBuyBtn = () => {
         confirmDurationBuy.disabled = false;
         confirmDurationBuy.innerHTML = '<img src="assets/img/shopping.png" alt="" class="btn-buy-png"> <span>Confirm Buy</span>';
-        if (data && data.ok) {
+      };
+
+      const placePendingPcOrder = (note) => {
+        restoreBuyBtn();
+        currentUser.wallet = wal - cost;
+        currentUser.purchases = (currentUser.purchases || 0) + 1;
+        saveOrder({
+          type: 'panel', isPc: true, item: fullItem, price: cost, img: payload.img,
+          status: 'pending', charged: cost, duration: durParam,
+          details: note || 'Key server busy — admin aapko login details bhejega'
+        });
+        commit();
+        renderProfile();
+        closeAllModals();
+        openOrders();
+        showToast('Order placed — admin panel key bhejega');
+        aiNotify('order_placed', { item: fullItem, type: 'panel', pending: true }, { open: false });
+      };
+
+      fetch(ISHU_AUTH.endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: formBody.toString()
+      })
+      .then(r => r.text().then(txt => {
+        let data = null;
+        try { data = JSON.parse(txt); } catch (e) { data = null; }
+        return { okHttp: r.ok, data };
+      }))
+      .then(({ okHttp, data }) => {
+        const success = !!(data && (data.ok === true || data.success === true || data.license_key));
+        if (success) {
+          restoreBuyBtn();
           currentUser.wallet = wal - cost;
           currentUser.purchases = (currentUser.purchases || 0) + 1;
-          saveOrder({
+          const order = {
             type: 'panel',
             isPc: true,
             item: fullItem,
@@ -3464,37 +3828,25 @@ setInterval(refreshLiveStore, 2000);
             panelUser: genUsername,
             panelPass: genPassword,
             details: `User: ${genUsername} | Pass: ${genPassword}`,
-            expires: data.expires || '',
-            expiresAt: orderExpMs,
+            duration: durParam,
             charged: cost
-          });
+          };
+          Object.assign(order, expFields);
+          if (data && data.id) order.licenseId = data.id;
+          saveOrder(order);
           commit();
           renderProfile();
           closeAllModals();
           openOrders();
           showToast('🎉 PC Login Credentials Ready! Orders me check karein');
+          aiNotify('pc_key_ready', { item: fullItem, type: 'panel' }, { open: false });
         } else {
-          // Fallback: place pending order if server busy
-          currentUser.wallet = wal - cost;
-          currentUser.purchases = (currentUser.purchases || 0) + 1;
-          saveOrder({ type: 'panel', isPc: true, item: fullItem, price: cost, img: payload.img, status: 'pending', charged: cost });
-          commit();
-          renderProfile();
-          closeAllModals();
-          showToast('Order placed — KeyAuth offline hone par admin key bhejega');
+          placePendingPcOrder('Key server response pending — admin aapko login details bhejega');
         }
       })
       .catch(err => {
         console.warn('IshuAuth generation fallback:', err);
-        confirmDurationBuy.disabled = false;
-        confirmDurationBuy.innerHTML = '<img src="assets/img/shopping.png" alt="" class="btn-buy-png"> <span>Confirm Buy</span>';
-        currentUser.wallet = wal - cost;
-        currentUser.purchases = (currentUser.purchases || 0) + 1;
-        saveOrder({ type: 'panel', isPc: true, item: fullItem, price: cost, img: payload.img, status: 'pending', charged: cost });
-        commit();
-        renderProfile();
-        closeAllModals();
-        showToast('Order placed — admin panel key bhejega');
+        placePendingPcOrder();
       });
       return;
     }
@@ -3504,8 +3856,10 @@ setInterval(refreshLiveStore, 2000);
     saveOrder({ type: 'panel', item: fullItem, price: cost, img: payload.img, status: 'pending', charged: cost });
     commit();
     renderProfile();
-    showToast('Order placed — admin panel key bhejega');
     closeAllModals();
+    openOrders();
+    showToast('Order placed — admin panel key bhejega');
+    aiNotify('order_placed', { item: fullItem, type: 'panel' }, { open: false });
   });
 
   /* ─────────── Orders ─────────── */
@@ -3639,7 +3993,7 @@ setInterval(refreshLiveStore, 2000);
                     <div style="margin-top:2px;">Pass: <span class="mono" style="background:rgba(0,0,0,0.5); padding:2px 6px; border-radius:4px; font-weight:700; user-select:all;">${escapeHtml(o.panelPass)}</span></div>
                   </div>
                 ` : `<span class="mono" style="background:rgba(0,0,0,0.4); padding:3px 6px; border-radius:4px; font-weight:700; user-select:all;">${escapeHtml(o.details)}</span>`}
-                ${o.expires ? `<small style="display:block; color:#9da6be; margin-top:3px;">Expiry Date: ${escapeHtml(String(o.expires))}</small>` : ''}
+                ${o.expires ? `<small style="display:block; color:#B7A3AA; margin-top:3px;">Expiry Date: ${escapeHtml(String(o.expires))}</small>` : ''}
                 ${expTime && expTime !== Infinity && now >= expTime ? `<small style="display:block; color:#ff6b6b; margin-top:2px; font-weight:700;">⚠️ Key expire ho chuka hai. 24 hours baad ye order auto-delete ho jayega.</small>` : ''}
               </div>
               <div style="display:flex; gap:5px;">
@@ -3673,43 +4027,100 @@ setInterval(refreshLiveStore, 2000);
   });
 
   /* ─────────── Razorpay checkout ─────────── */
-  const RAZORPAY_KEY = 'rzp_live_Tbtt0WTrxH3mr1';   // key_id only (client-safe). Secret = server-side.
+  // Live key_id ONLY (public / client-safe). Razorpay key_secret is NEVER embedded in this static site.
+  const RAZORPAY_KEY = 'rzp_live_TqTSHcp4jxHPea';
+  const RAZORPAY_THEME = '#FF5F6D';
   const MIN_DEPOSIT = 10;
   const MAX_DEPOSIT = 5000;
 
   function openRzp(txn) {
     if (!currentUser) { showToast('Login first'); return; }
-    if (typeof Razorpay === 'undefined') { showToast('Payment gateway loading'); return; }
+    if (typeof Razorpay === 'undefined') {
+      showToast('Payment gateway load nahi hua — thodi der baad try karein');
+      aiNotify('payment_pending', { amount: txn.amount, txnId: txn.id, reason: 'gateway' }, { open: false });
+      return;
+    }
 
-    const amt = txn.amount;
-    const rounding = Math.round(amt * 100);
+    const amt = Number(txn.amount) || 0;
+    const uname = (currentUser.username || '').toLowerCase();
+    let settled = false;
+
     const options = {
       key: RAZORPAY_KEY,
-      amount: rounding,                       // paise me
+      amount: Math.round(amt * 100),          // paise me
       currency: 'INR',
       name: 'ISHU STORE XYZ',
       description: 'Wallet top-up — ' + currentUser.username + ' · ' + txn.id,
       handler: function (res) {
+        // Double-credit guard: ignore duplicate/late callbacks for already-paid or missing txns
+        if (settled) return;
         const all = loadTxns();
         const hit = all.find(t => t.id === txn.id);
-        if (hit) { hit.status = 'paid'; hit.paidAt = Date.now(); hit.utr = res.razorpay_payment_id || ''; }
+        if (!hit || hit.status === 'paid') return;
+        settled = true;
+
+        hit.status = 'paid';
+        hit.paidAt = Date.now();
+        hit.utr = (res && (res.razorpay_payment_id || res.razorpay_order_id)) || hit.utr || '';
+        if (res && res.razorpay_payment_id) hit.paymentId = res.razorpay_payment_id;
+        if (res && res.razorpay_order_id) hit.orderId = res.razorpay_order_id;
+        if (res && res.razorpay_signature) hit.signature = res.razorpay_signature;
         saveTxns(all);
 
-        const user = loadUsers()[currentUser.username];
-        if (!user) return;
-        user.wallet = (user.wallet || 0) + amt;
-        user.deposits = (user.deposits || 0) + amt;
-        currentUser = user;
-        commit();
-        renderProfile(); renderGrid(); renderReseller();
+        const users = loadUsers();
+        const user = users[uname];
+        if (user) {
+          user.wallet = (user.wallet || 0) + amt;
+          user.deposits = (user.deposits || 0) + amt;
+          user.premiumUntil = Math.max(Number(user.premiumUntil || 0), Date.now() + PREMIUM_DAYS);
+          users[uname] = user;
+          saveUsers(users);
+          // Re-read saved record so currentUser carries the bumped updatedAt stamp
+          currentUser = loadUsers()[uname] || user;
+        }
+        renderProfile(); renderReseller(); renderGrid();
         showToast('Deposit successful! ₹' + Number(amt).toFixed(2) + ' added to wallet');
         closeAllModals();
+        aiNotify('payment_success', { amount: amt, txnId: txn.id, balance: currentUser ? (currentUser.wallet || 0) : 0 });
       },
-      prefill: { name: currentUser.username },
-      theme: { color: '#FF6A00' }
+      modal: {
+        ondismiss: function () {
+          if (settled) return;
+          const all = loadTxns();
+          const hit = all.find(t => t.id === txn.id);
+          if (!hit || hit.status !== 'pending') return;
+          if (Date.now() > hit.expiresAt) {
+            hit.status = 'failed';
+            hit.failedAt = Date.now();
+            saveTxns(all);
+            showToast('Payment time khatam — transaction failed');
+            aiNotify('txn_expired', { amount: amt, txnId: txn.id }, { open: false });
+          } else {
+            showToast('Payment pending — 10 min me complete karein ya cancel karein');
+            aiNotify('payment_pending', { amount: amt, txnId: txn.id }, { open: false });
+          }
+          if (currentUser) renderTxns();   // opens Payment History with Verify / Pay Again / Cancel
+        }
+      },
+      prefill: { name: currentUser.name || currentUser.username },
+      theme: { color: RAZORPAY_THEME }
     };
     const rzp = new Razorpay(options);
-    rzp.on('payment.failed', () => showToast('Payment failed — try again'));
+    rzp.on('payment.failed', resp => {
+      if (settled) return;
+      const reason = (resp && resp.error && (resp.error.description || resp.error.reason)) || 'Payment failed';
+      const all = loadTxns();
+      const hit = all.find(t => t.id === txn.id);
+      if (hit && hit.status === 'pending') {
+        hit.status = 'failed';
+        hit.failedAt = Date.now();
+        hit.failReason = reason;
+        saveTxns(all);
+      }
+      showToast('Payment failed — dobara try karein');
+      if (currentUser && !txnsModal.classList.contains('hidden')) renderTxns();
+      aiNotify('payment_failed', { amount: amt, txnId: txn.id, reason });
+    });
     rzp.open();
   }
 
@@ -3719,6 +4130,7 @@ setInterval(refreshLiveStore, 2000);
     const amt = parseFloat(depositAmount.value);
     if (!amt || isNaN(amt) || amt < MIN_DEPOSIT || amt > MAX_DEPOSIT) {
       showToast('Enter an amount between ₹10 and ₹5000');
+      aiNotify('deposit_invalid', { min: MIN_DEPOSIT, max: MAX_DEPOSIT }, { open: false });
       return;
     }
 
@@ -3761,10 +4173,19 @@ setInterval(refreshLiveStore, 2000);
     const now = Date.now();
     let changed = false;
 
+    const autoFailed = [];
     list.forEach(t => {
-      if (t.status === 'pending' && !t.received && now > t.expiresAt) { t.status = 'failed'; changed = true; }
+      if (t.status === 'pending' && !t.received && now > t.expiresAt) { t.status = 'failed'; changed = true; autoFailed.push(t.id); }
     });
-    if (changed) saveTxns(loadTxns());
+    if (changed) {
+      // Persist the auto-failed status back into the real stored list (not a stale copy)
+      const allNow = loadTxns();
+      autoFailed.forEach(id => {
+        const hit = allNow.find(x => x.id === id);
+        if (hit && hit.status === 'pending') { hit.status = 'failed'; hit.failedAt = now; }
+      });
+      saveTxns(allNow);
+    }
 
     if (!list.length) {
       txnsList.innerHTML = '<p class="orders-empty">No transactions yet — make a deposit to start</p>';
@@ -3937,7 +4358,14 @@ setInterval(refreshLiveStore, 2000);
   window.__cancelTxn = id => {
     const all = loadTxns();
     const hit = all.find(t => t.id === id);
-    if (hit && hit.status === 'pending') { hit.status = 'cancelled'; saveTxns(all); renderTxns(); showToast('Transaction cancelled'); }
+    if (hit && hit.status === 'pending') {
+      hit.status = 'cancelled';
+      hit.cancelledAt = Date.now();
+      saveTxns(all);
+      renderTxns();
+      showToast('Transaction cancelled');
+      aiNotify('txn_cancelled', { txnId: id, amount: hit.amount }, { open: false });
+    }
   };
 
   window.__verifyTxn = async id => {
@@ -3965,6 +4393,7 @@ setInterval(refreshLiveStore, 2000);
       saveTxns(all);
       renderTxns();
       showToast('UTR + proof submitted — admin will verify & credit wallet ✓');
+      aiNotify('txn_submitted', { txnId: id, amount: hit.amount }, { open: false });
     }
   };
 
@@ -3973,6 +4402,9 @@ setInterval(refreshLiveStore, 2000);
     if (!currentUser) { showToast('Login first'); return; }
     txnsModal.classList.remove('hidden');
     renderTxns();
+    const uname = (currentUser.username || '').toLowerCase();
+    const pendingCount = loadTxns().filter(t => (t.user || '').toLowerCase() === uname && t.status === 'pending').length;
+    if (pendingCount > 0) aiNotify('txns_pending', { count: pendingCount }, { open: false });
   });
 
   /* ─────────── Close helpers ─────────── */
@@ -4012,7 +4444,12 @@ setInterval(refreshLiveStore, 2000);
     all.forEach(t => {
       if (t.status === 'pending' && !t.received && now > t.expiresAt) { t.status = 'failed'; expired = true; }
     });
-    if (expired) { saveTxns(all); renderTxns(); return; }
+    if (expired) {
+      saveTxns(all);
+      renderTxns();
+      aiNotify('txn_expired', {}, { open: false });
+      return;
+    }
     all.filter(t => t.status === 'pending' && !t.received).forEach(t => {
       const el = txnsList.querySelector('[data-txn="' + t.id + '"]');
       if (!el) return;
@@ -4182,6 +4619,746 @@ setInterval(refreshLiveStore, 2000);
   }
 
   /* ─────────── Init ─────────── */
+  /* ═══════════════════════════════════════════════════════════════
+     YOUTUBE MUSIC JUKEBOX (PC + Mobile, synced via Firestore)
+     ═══════════════════════════════════════════════════════════════ */
+  const DEFAULT_SONG = {
+    id: 'song_default_1',
+    youtubeId: 'm9jNSdGPGjs',
+    title: 'Garena Free Fire : OB56 New Update Theme Song | Before Dawn',
+    addedAt: 0
+  };
+
+  function parseYouTubeId(input) {
+    const raw = String(input || '').trim();
+    if (!raw) return '';
+    if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
+    const m = raw.match(/(?:youtu\.be\/|\/shorts\/|\/embed\/|\/live\/|[?&]v=)([A-Za-z0-9_-]{11})/);
+    return m ? m[1] : '';
+  }
+
+  function loadSongsWrap() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SONGS_KEY));
+      if (raw && Array.isArray(raw.list)) {
+        return { list: raw.list.filter(s => s && s.youtubeId), updatedAt: Number(raw.updatedAt || 0) };
+      }
+    } catch (e) {}
+    return { list: [Object.assign({}, DEFAULT_SONG)], updatedAt: 0 };
+  }
+
+  function saveSongs(list) {
+    const clean = (Array.isArray(list) ? list : []).filter(s => s && s.youtubeId).map(s => ({
+      id: s.id || ('song_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
+      youtubeId: s.youtubeId,
+      title: s.title || 'YouTube Song',
+      addedAt: Number(s.addedAt || Date.now())
+    }));
+    const updatedAt = Date.now();
+    localStorage.setItem(SONGS_KEY, JSON.stringify({ list: clean, updatedAt }));
+    if (fb.fs) fb.fs.collection('system').doc('songs').set({ list: clean, updatedAt }).catch(() => {});
+    return { list: clean, updatedAt };
+  }
+
+  function fetchSongTitle(youtubeId, fallback) {
+    const fbTitle = fallback || 'YouTube Song';
+    if (!youtubeId) return Promise.resolve(fbTitle);
+    const url = 'https://www.youtube.com/oembed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + youtubeId) + '&format=json';
+    return withTimeout(fetch(url), 6500, 'oEmbed')
+      .then(r => (r && r.ok ? r.json() : null))
+      .then(d => (d && d.title) ? d.title : fbTitle)
+      .catch(() => fbTitle);
+  }
+
+  const music = {
+    index: 0, ytReady: false, apiPromise: null, player: null, playerFor: '',
+    playing: false, pendingPlay: false, expanded: false
+  };
+  let ytApiResolve = null;
+
+  function loadYouTubeApi() {
+    if (window.YT && window.YT.Player) return Promise.resolve();
+    if (music.apiPromise) return music.apiPromise;
+    music.apiPromise = new Promise(resolve => {
+      ytApiResolve = resolve;
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = function() {
+        try { if (typeof prevReady === 'function') prevReady(); } catch (e) {}
+        if (ytApiResolve) ytApiResolve();
+      };
+      if (!document.querySelector('script[data-yt-api]')) {
+        const s = document.createElement('script');
+        s.src = 'https://www.youtube.com/iframe_api';
+        s.async = true;
+        s.setAttribute('data-yt-api', '1');
+        s.onerror = () => { console.warn('YouTube IFrame API load failed'); if (ytApiResolve) ytApiResolve(); };
+        document.head.appendChild(s);
+      }
+    });
+    return music.apiPromise;
+  }
+
+  function renderMusicUI() {
+    const dock = $('musicDock'); if (!dock) return;
+    const list = loadSongsWrap().list;
+    const titleEl = $('mdTitle'), cover = $('mdCover'), thumb = $('mdThumb'), pl = $('mdPlaylist');
+    if (!list.length) {
+      music.index = -1; music.playing = false;
+      dock.classList.remove('is-playing');
+      if (titleEl) titleEl.textContent = 'No songs added yet';
+      if (cover) cover.removeAttribute('src');
+      if (pl) pl.innerHTML = '<div class="md-empty">Abhi koi song add nahi hua</div>';
+      return;
+    }
+    if (music.index < 0 || music.index >= list.length) music.index = 0;
+    const song = list[music.index];
+    if (titleEl) titleEl.textContent = song.title || 'YouTube Song';
+    if (cover) cover.src = 'https://i.ytimg.com/vi/' + song.youtubeId + '/hqdefault.jpg';
+    if (thumb) thumb.classList.toggle('is-ready', !!(music.player && music.playerFor === song.youtubeId));
+    if (pl) {
+      pl.innerHTML = list.map((s, i) => `
+        <button type="button" class="md-pl-item ${i === music.index ? 'active' : ''}" data-mi="${i}">
+          <span class="md-pl-thumb"><img src="https://i.ytimg.com/vi/${s.youtubeId}/default.jpg" alt="" loading="lazy"><span class="md-pl-eq"><i></i><i></i><i></i></span></span>
+          <span class="md-pl-meta"><strong>${escapeHtml(s.title || 'YouTube Song')}</strong><small>${i === music.index && music.playing ? 'Now Playing' : 'YouTube Song'}</small></span>
+        </button>`).join('');
+    }
+    dock.classList.toggle('is-playing', !!music.playing);
+  }
+
+  window.__musicRefresh = function() {
+    const list = loadSongsWrap().list;
+    if (!list.length) music.index = -1;
+    else if (music.index < 0 || music.index >= list.length) music.index = 0;
+    renderMusicUI();
+  };
+
+  function ensureMusicPlayer() {
+    return loadYouTubeApi().then(() => {
+      if (!(window.YT && window.YT.Player)) throw new Error('YouTube API unavailable');
+      if (music.player) return music.player;
+      const list = loadSongsWrap().list;
+      if (!list.length) throw new Error('No songs');
+      if (music.index < 0 || music.index >= list.length) music.index = 0;
+      const song = list[music.index];
+      return new Promise((resolve, reject) => {
+        let player;
+        try {
+          player = new YT.Player('ytPlayerHost', {
+            width: '320', height: '180', videoId: song.youtubeId,
+            playerVars: { autoplay: 0, controls: 0, playsinline: 1, disablekb: 1, modestbranding: 1, rel: 0, fs: 0, iv_load_policy: 3 },
+            events: {
+              onReady: () => {
+                music.player = player;
+                music.ytReady = true;
+                const curList = loadSongsWrap().list;
+                const curSong = (music.index >= 0 && curList[music.index]) ? curList[music.index] : song;
+                music.playerFor = curSong.youtubeId;
+                const thumb = $('mdThumb'); if (thumb) thumb.classList.add('is-ready');
+                try {
+                  if (curSong.youtubeId !== song.youtubeId) {
+                    if (music.pendingPlay) player.loadVideoById(curSong.youtubeId);
+                    else player.cueVideoById(curSong.youtubeId);
+                  } else if (music.pendingPlay) {
+                    player.playVideo();
+                  }
+                } catch (e) { console.warn('YT ready play:', e); }
+                music.pendingPlay = false;
+                renderMusicUI();
+                resolve(player);
+              },
+              onStateChange: ev => {
+                const st = ev && ev.data;
+                if (st === 1) music.playing = true;
+                else if (st === 2 || st === 5) music.playing = false;
+                else if (st === 0) { music.playing = false; renderMusicUI(); selectMusicSong(music.index + 1, true); return; }
+                renderMusicUI();
+              },
+              onError: ev => {
+                console.warn('YouTube player error:', ev && ev.data);
+                music.playing = false;
+                renderMusicUI();
+              }
+            }
+          });
+        } catch (e) { reject(e); }
+      });
+    });
+  }
+
+  function selectMusicSong(i, autoplay) {
+    const list = loadSongsWrap().list;
+    if (!list.length) { renderMusicUI(); return; }
+    music.index = ((i % list.length) + list.length) % list.length;
+    const song = list[music.index];
+    if (music.player && music.playerFor !== song.youtubeId) {
+      music.playerFor = song.youtubeId;
+      music.playing = false;
+      try {
+        if (autoplay) music.player.loadVideoById(song.youtubeId);
+        else music.player.cueVideoById(song.youtubeId);
+      } catch (e) { console.warn('Music switch:', e); }
+      const thumb = $('mdThumb'); if (thumb) thumb.classList.add('is-ready');
+    } else if (!music.player && autoplay) {
+      music.pendingPlay = true;
+      ensureMusicPlayer().catch(err => { music.pendingPlay = false; console.warn('Music player:', err); });
+    } else if (music.player && music.playerFor === song.youtubeId && autoplay && !music.playing) {
+      try { music.player.playVideo(); } catch (e) {}
+    }
+    renderMusicUI();
+  }
+
+  function musicTogglePlay() {
+    const list = loadSongsWrap().list;
+    if (!list.length) { showToast('Abhi koi song nahi hai'); return; }
+    if (music.index < 0 || music.index >= list.length) music.index = 0;
+    const song = list[music.index];
+    if (music.player && music.playerFor === song.youtubeId) {
+      try { if (music.playing) music.player.pauseVideo(); else music.player.playVideo(); } catch (e) { console.warn('Play/pause:', e); }
+      return;
+    }
+    if (music.player) {
+      music.playerFor = song.youtubeId;
+      music.pendingPlay = true;
+      try { music.player.loadVideoById(song.youtubeId); } catch (e) {}
+      return;
+    }
+    music.pendingPlay = true;
+    ensureMusicPlayer().then(p => {
+      if (p && music.pendingPlay) { music.pendingPlay = false; try { p.playVideo(); } catch (e) {} }
+    }).catch(err => {
+      music.pendingPlay = false;
+      console.warn('Music player error:', err);
+      showToast('YouTube player load nahi hua — internet check karke dobara try karein');
+    });
+  }
+
+  function initMusic() {
+    const dock = $('musicDock'); if (!dock) return;
+    const playBtn = $('mdPlayBtn'), prevBtn = $('mdPrevBtn'), nextBtn = $('mdNextBtn'), expandBtn = $('mdExpandBtn'), pl = $('mdPlaylist');
+    playBtn && playBtn.addEventListener('click', e => { e.stopPropagation(); musicTogglePlay(); });
+    prevBtn && prevBtn.addEventListener('click', () => selectMusicSong(music.index - 1, true));
+    nextBtn && nextBtn.addEventListener('click', () => selectMusicSong(music.index + 1, true));
+    expandBtn && expandBtn.addEventListener('click', () => {
+      music.expanded = !music.expanded;
+      dock.setAttribute('data-expanded', music.expanded ? 'true' : 'false');
+      if (expandBtn) expandBtn.setAttribute('aria-expanded', music.expanded ? 'true' : 'false');
+      renderMusicUI();
+    });
+    pl && pl.addEventListener('click', e => {
+      const item = e.target.closest('.md-pl-item'); if (!item) return;
+      const i = parseInt(item.getAttribute('data-mi'), 10);
+      if (!isNaN(i)) selectMusicSong(i, true);
+    });
+    renderMusicUI();
+    loadYouTubeApi();
+  }
+
+  /* Owner: Songs Manager */
+  function renderOwnerSongs() {
+    if (!ownerSongs) return;
+    const list = loadSongsWrap().list;
+    ownerSongs.innerHTML = `
+      <h3 class="owner-subhead">YouTube Songs</h3>
+      <div class="verify-info">
+        <p>Yahan YouTube link daal kar naya song add karein — website ke music player me turant PC + Mobile dono par live ho jayega. Default song pehle se maujood hai.</p>
+      </div>
+      <div class="song-add-card">
+        <input type="text" id="songUrlInput" class="txn-input" placeholder="YouTube link paste karein (youtu.be / watch?v= / shorts)" autocomplete="off">
+        <input type="text" id="songTitleInput" class="txn-input" placeholder="Song title (optional — khali chhodne par auto fetch)" autocomplete="off">
+        <button type="button" class="btn btn-pay" id="songAddBtn" onclick="window.__addSong()">＋ Add Song</button>
+      </div>
+      <div class="song-owner-list">
+        ${list.length ? list.map(s => `
+          <div class="song-owner-row">
+            <img src="https://i.ytimg.com/vi/${s.youtubeId}/default.jpg" alt="" class="song-owner-thumb" loading="lazy">
+            <div class="song-owner-meta">
+              <strong>${escapeHtml(s.title || 'YouTube Song')}</strong>
+              <small class="mono">youtu.be/${s.youtubeId} · ${s.addedAt ? new Date(s.addedAt).toLocaleDateString('en-IN') : 'Built-in'}</small>
+            </div>
+            <button type="button" class="btn btn-sm btn-cancel" onclick="window.__delSong('${s.id}')">Delete</button>
+          </div>`).join('') : '<div class="empty-state">Abhi koi song nahi — pehla YouTube song add karein</div>'}
+      </div>`;
+  }
+
+  window.__addSong = async function() {
+    const urlEl = document.getElementById('songUrlInput');
+    const titleEl = document.getElementById('songTitleInput');
+    const btn = document.getElementById('songAddBtn');
+    const raw = ((urlEl && urlEl.value) || '').trim();
+    if (!raw) { showToast('YouTube link daalein'); return; }
+    const yid = parseYouTubeId(raw);
+    if (!yid) { showToast('Valid YouTube link daalein (youtu.be / watch?v= / shorts)'); return; }
+    const cur = loadSongsWrap().list;
+    if (cur.some(s => s.youtubeId === yid)) { showToast('Ye song pehle se list me hai'); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Adding...'; }
+    try {
+      const customTitle = ((titleEl && titleEl.value) || '').trim();
+      const title = customTitle || await fetchSongTitle(yid, 'YouTube Song');
+      const fresh = loadSongsWrap().list;
+      if (fresh.some(s => s.youtubeId === yid)) { showToast('Ye song pehle se list me hai'); return; }
+      const song = {
+        id: 'song_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+        youtubeId: yid,
+        title: title || 'YouTube Song',
+        addedAt: Date.now()
+      };
+      saveSongs(fresh.concat(song));
+      if (music.index < 0) music.index = fresh.length;
+      showToast('Song add ho gaya ✅ — player me live hai');
+      renderOwnerSongs();
+      renderMusicUI();
+    } finally {
+      const b = document.getElementById('songAddBtn');
+      if (b) { b.disabled = false; b.textContent = '＋ Add Song'; }
+    }
+  };
+
+  window.__delSong = function(id) {
+    const cur = loadSongsWrap().list;
+    const idx = cur.findIndex(s => s.id === id);
+    if (idx < 0) return;
+    const removed = cur[idx];
+    const wasCurrent = music.index === idx;
+    const wasPlaying = music.playing;
+    const nextList = cur.filter(s => s.id !== id);
+    if (wasCurrent) {
+      if (music.player && typeof music.player.stopVideo === 'function') { try { music.player.stopVideo(); } catch (e) {} }
+      music.playing = false;
+    }
+    saveSongs(nextList);
+    if (!nextList.length) {
+      music.index = -1; music.pendingPlay = false; music.playing = false;
+    } else if (wasCurrent) {
+      music.index = Math.min(idx, nextList.length - 1);
+      if (music.player) selectMusicSong(music.index, wasPlaying);
+    } else if (idx < music.index) {
+      music.index -= 1;
+    }
+    showToast((removed.title || 'Song') + ' delete ho gaya');
+    renderOwnerSongs();
+    renderMusicUI();
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     ISHU AI GUIDE — Hindi female voice payment assistant
+     ═══════════════════════════════════════════════════════════════ */
+  const AI_MUTE_KEY = 'ishu_ai_muted';
+  const aiState = {
+    muted: localStorage.getItem(AI_MUTE_KEY) === '1', unlocked: false, greeted: false,
+    greetTimer: null, voice: null, speaking: false, lastSpoken: '', lastEvent: '', lastAnswer: ''
+  };
+
+  function aiText(event, data) {
+    data = data || {};
+    const amt = data.amount != null && isFinite(Number(data.amount)) ? String(Math.round(Number(data.amount))) : '';
+    const n = Number(data.count || 1);
+    switch (event) {
+      case 'greet':
+        return 'नमस्ते! मैं इशू ए आई गाइड हूँ। बताइए, आपको क्या मदद चाहिए?';
+      case 'greet_pending':
+        return `नमस्ते! आपका ${n} पेमेंट अभी पेंडिंग है। कृपया पेमेंट हिस्ट्री खोलिए, यूटीआर नंबर और स्क्रीनशॉट सबमिट कीजिए, या अगर पैसे नहीं भेजे हैं तो ट्रांजैक्शन कैंसिल कर दीजिए।`;
+      case 'payment_success':
+        return `बधाई हो! आपका ${amt ? amt + ' रुपये का ' : ''}पेमेंट सफल हो गया है और वॉलेट में जुड़ गया है। अब आप पैनल या कार्ड खरीद सकते हैं।`;
+      case 'payment_failed':
+        return `आपका ${amt ? amt + ' रुपये का ' : ''}पेमेंट फेल हो गया है। कृपया पेमेंट हिस्ट्री खोलकर दोबारा पे कीजिए, या ऐड फंड्स से नया पेमेंट शुरू कीजिए।`;
+      case 'payment_pending':
+        return `आपका ${amt ? amt + ' रुपये का ' : ''}पेमेंट अभी पेंडिंग है। कृपया पेमेंट हिस्ट्री खोलिए। अगर पैसे कट गए हैं तो यूटीआर नंबर और स्क्रीनशॉट सबमिट कीजिए। अगर पैसे नहीं भेजे हैं तो दस मिनट के अंदर पे कीजिए या ट्रांजैक्शन कैंसिल कर दीजिए।`;
+      case 'insufficient_balance':
+        return `आपके वॉलेट में पर्याप्त बैलेंस नहीं है। कृपया ऐड फंड्स पर क्लिक करके वॉलेट में पैसे जोड़िए, फिर दोबारा खरीदिए।`;
+      case 'order_placed':
+        return `आपका ऑर्डर सफलतापूर्वक प्लेस हो गया है। कृपया माय ऑर्डर में स्टेटस देखिए। एडमिन जल्द ही आपको डिटेल्स भेज देगा।`;
+      case 'pc_key_ready':
+        return `बधाई हो! आपकी पीसी लॉगिन आईडी और पासवर्ड तैयार है। कृपया माय ऑर्डर खोलकर अपनी डिटेल्स देख लीजिए।`;
+      case 'txn_cancelled':
+        return `आपका पेंडिंग ट्रांजैक्शन कैंसिल कर दिया गया है। आप चाहें तो ऐड फंड्स से नया पेमेंट शुरू कर सकते हैं।`;
+      case 'txn_expired':
+        return `आपका पेंडिंग पेमेंट दस मिनट में पूरा नहीं हुआ, इसलिए वह फेल हो गया है। कृपया नया पेमेंट शुरू कीजिए।`;
+      case 'txn_submitted':
+        return `आपका यूटीआर और प्रूफ सबमिट हो गया है। एडमिन वेरीफाई करके आपके वॉलेट में पैसे जोड़ देगा। आप पेमेंट हिस्ट्री में स्टेटस देख सकते हैं।`;
+      case 'txns_pending':
+        return `आपके ${n} पेमेंट अभी पेंडिंग ${n > 1 ? 'हैं' : 'है'}। कृपया पेमेंट हिस्ट्री खोलिए, यूटीआर सबमिट कीजिए, या ट्रांजैक्शन कैंसिल कर दीजिए।`;
+      case 'deposit_invalid':
+        return `राशि दस रुपये से पांच हज़ार रुपये के बीच डालिए।`;
+      case 'deposit_open':
+        return `ऐड फंड्स में राशि डालिए और पे कीजिए। पेमेंट सफल होते ही पैसे वॉलेट में जुड़ जाएँगे।`;
+      default:
+        return '';
+    }
+  }
+
+  function aiActionsFor(event) {
+    switch (event) {
+      case 'greet': case 'greet_pending':
+        return [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री'], ['panels', '🛡️ पैनल'], ['help', '💬 हेल्प']];
+      case 'payment_success':
+        return [['panels', '🛡️ पैनल देखें'], ['cards', '💳 कार्ड देखें'], ['orders', '📦 माय ऑर्डर']];
+      case 'payment_failed':
+        return [['history', '⏳ पेमेंट हिस्ट्री'], ['funds', '💰 ऐड फंड्स']];
+      case 'payment_pending':
+        return [['history', '⏳ पेमेंट हिस्ट्री'], ['funds', '💰 नया पेमेंट']];
+      case 'insufficient_balance': case 'deposit_invalid':
+        return [['funds', '💰 ऐड फंड्स']];
+      case 'order_placed': case 'pc_key_ready':
+        return [['orders', '📦 माय ऑर्डर'], ['panels', '🛡️ पैनल']];
+      case 'txn_cancelled': case 'txn_expired':
+        return [['funds', '💰 नया पेमेंट'], ['panels', '🛡️ पैनल']];
+      case 'txn_submitted': case 'txns_pending':
+        return [['history', '⏳ पेमेंट हिस्ट्री'], ['help', '💬 सपोर्ट']];
+      default:
+        return [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री'], ['help', '💬 हेल्प']];
+    }
+  }
+
+  function aiScoreVoice(v) {
+    const name = ((v.name || '') + ' ' + (v.voiceURI || '')).toLowerCase();
+    const lang = (v.lang || '').toLowerCase();
+    let s = 0;
+    if (lang === 'hi-in' || lang === 'hi_in') s += 80;
+    else if (lang.indexOf('hi') === 0) s += 65;
+    else if (lang.indexOf('en-in') === 0 || lang.indexOf('en_in') === 0) s += 12;
+    else s -= 50;
+    if (name.indexOf('google') !== -1) s += 18;
+    const femHint = ['google हिन्दी', 'google hindi', 'swara', 'lekha', 'aditi', 'heera', 'kalpana', 'neerja', 'ananya', 'kavya', 'priya', 'pooja', 'हिन्दी', 'हिंदी'];
+    const isFem = femHint.some(h => name.indexOf(h) !== -1) || /\bfemale\b|\bwoman\b/.test(name);
+    if (isFem) s += 45;
+    const maleWords = ['madhur', 'hemant', 'ravi', 'kumar', 'manish', 'arjun', 'rakesh', 'prabhat'];
+    if (maleWords.some(h => name.indexOf(h) !== -1) || (/\bmale\b/.test(name) && !isFem)) s -= 95;
+    if (v.localService) s += 2;
+    return s;
+  }
+
+  function aiPickVoice() {
+    if (!('speechSynthesis' in window)) return null;
+    let voices = [];
+    try { voices = window.speechSynthesis.getVoices() || []; } catch (e) {}
+    if (!voices.length) return aiState.voice || null;
+    const hindi = voices.filter(v => /^hi([-_]|$)/i.test(v.lang || ''));
+    const pool = hindi.length ? hindi : voices;
+    const ranked = pool.map(v => ({ v, s: aiScoreVoice(v) })).sort((a, b) => b.s - a.s);
+    if (!ranked.length) return null;
+    if (!hindi.length && ranked[0].s <= 0) return null;
+    aiState.voice = ranked[0].v;
+    return aiState.voice;
+  }
+
+  function aiSpeak(text) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    aiState.lastSpoken = clean;
+    window.__aiLastSpoken = clean;
+    aiState.lastSpokenAt = Date.now();
+    if (aiState.muted) return;
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    try {
+      const u = new SpeechSynthesisUtterance(clean);
+      const voice = aiState.voice || aiPickVoice();
+      if (voice) {
+        u.voice = voice;
+        u.lang = /^hi/i.test(voice.lang || '') ? voice.lang : 'hi-IN';
+      } else {
+        u.lang = 'hi-IN';
+      }
+      u.pitch = 1.08;
+      u.rate = 0.9;
+      u.volume = 1;
+      const fab = $('aiFab');
+      const start = () => { aiState.speaking = true; if (fab) fab.classList.add('speaking'); document.body.classList.add('ai-speaking'); };
+      const done = () => { aiState.speaking = false; if (fab) fab.classList.remove('speaking'); document.body.classList.remove('ai-speaking'); };
+      u.onstart = start;
+      u.onend = done;
+      u.onerror = done;
+      window.speechSynthesis.speak(u);
+    } catch (e) { console.warn('AI voice speak failed:', e); }
+  }
+
+  function aiUnlock() {
+    if (aiState.unlocked) return;
+    aiState.unlocked = true;
+    if (!('speechSynthesis' in window)) return;
+    try {
+      aiPickVoice();
+      const u = new SpeechSynthesisUtterance(' ');
+      u.volume = 0; u.lang = 'hi-IN'; u.rate = 1; u.pitch = 1;
+      window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+
+  function aiPendingTxns() {
+    if (!currentUser) return [];
+    const uname = (currentUser.username || '').toLowerCase();
+    return loadTxns().filter(t => (t.user || '').toLowerCase() === uname && t.status === 'pending');
+  }
+
+  function aiScrollBottom() {
+    const box = $('aiMessages'); if (!box) return;
+    const toBottom = () => { box.scrollTop = box.scrollHeight; };
+    toBottom();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(toBottom);
+  }
+
+  function aiAddBubble(text, who, actions) {
+    const box = $('aiMessages'); if (!box) return;
+    const el = document.createElement('div');
+    el.className = 'ai-msg ai-' + (who === 'user' ? 'user' : 'bot');
+    let html = `<div class="ai-bubble">${escapeHtml(text)}</div>`;
+    if (actions && actions.length) {
+      html += `<div class="ai-acts">${actions.map(a => `<button type="button" class="ai-act" data-ai-act="${a[0]}">${escapeHtml(a[1])}</button>`).join('')}</div>`;
+    }
+    el.innerHTML = html;
+    box.appendChild(el);
+    aiScrollBottom();
+  }
+
+  function aiOpenPanel() {
+    const panel = $('aiPanel'); if (!panel) return;
+    panel.classList.remove('hidden');
+    const fab = $('aiFab'); if (fab) fab.classList.remove('has-alert');
+    if (!aiState.greeted) {
+      aiState.greeted = true;
+      const pending = aiPendingTxns();
+      const ev = pending.length ? 'greet_pending' : 'greet';
+      aiAddBubble(aiText(ev, { count: pending.length }), 'bot', aiActionsFor('greet'));
+    }
+    aiScrollBottom();
+  }
+
+  function aiOnEnter() {
+    if (!currentUser || document.body.classList.contains('in-store') === false) return;
+    if (aiState.greetTimer) clearTimeout(aiState.greetTimer);
+    if (aiState.greeted) return;
+    aiState.greetTimer = setTimeout(() => {
+      aiState.greetTimer = null;
+      if (!currentUser || app.classList.contains('hidden')) return;
+      if (aiState.greeted) return;
+      const pending = aiPendingTxns();
+      const ev = pending.length ? 'greet_pending' : 'greet';
+      const text = aiText(ev, { count: pending.length });
+      aiState.greeted = true;
+      aiAddBubble(text, 'bot', aiActionsFor('greet'));
+      aiOpenPanel();
+      aiSpeak(text);
+    }, 4200);
+  }
+
+  function aiNotify(event, data, opts) {
+    opts = opts || {};
+    const text = aiText(event, data || {});
+    if (!text) return '';
+    const actions = opts.actions || aiActionsFor(event);
+    aiState.lastEvent = event;
+    aiAddBubble(text, 'bot', actions);
+    const shouldOpen = opts.open === true || (opts.open !== false && event !== 'insufficient_balance' && event !== 'payment_pending');
+    if (shouldOpen) {
+      const panel = $('aiPanel');
+      if (panel) panel.classList.remove('hidden');
+      const fab = $('aiFab'); if (fab) fab.classList.remove('has-alert');
+      if (!aiState.greeted) aiState.greeted = true;
+      aiScrollBottom();   // bubble was added while the panel may have been hidden
+    } else {
+      const panel = $('aiPanel');
+      if (panel && !panel.classList.contains('hidden') && (event === 'insufficient_balance' || event === 'payment_pending')) panel.classList.add('hidden');
+      const fab = $('aiFab');
+      if (fab) {
+        fab.classList.add('has-alert');
+        clearTimeout(aiNotify._t);
+        aiNotify._t = setTimeout(() => fab.classList.remove('has-alert'), 6000);
+      }
+      if (!aiState.greeted) aiState.greeted = true;
+    }
+    aiSpeak(text);
+    return text;
+  }
+  window.aiNotify = aiNotify;
+
+  function aiAction(act) {
+    if (!act) return;
+    try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) {}
+    const panel = $('aiPanel'); if (panel) panel.classList.add('hidden');
+    if (act === 'funds') { if (currentUser) openDeposit(); return; }
+    if (act === 'history' || act === 'txns') { if (currentUser) renderTxns(); return; }
+    if (act === 'orders') { if (currentUser) openOrders(); return; }
+    if (act === 'panels') { openSection('panels'); return; }
+    if (act === 'cards') { openSection('cards'); return; }
+    if (act === 'help') { if (typeof openUserSupport === 'function') openUserSupport(); else if (supportFab) supportFab.click(); return; }
+    if (act === 'close') return;
+  }
+
+  function aiAnswer(q) {
+    const text = String(q || '').trim();
+    const lower = text.toLowerCase();
+    const has = (...words) => words.some(w => lower.indexOf(w) !== -1);
+    const pending = aiPendingTxns();
+    let reply = '', actions = null;
+
+    if (has('pending', 'पेंडिंग', 'utr', 'यूटीआर', 'payment history', 'history', 'हिस्ट्री', 'cancel', 'कैंसिल', 'रद्द', 'transaction', 'ट्रांजैक्शन', 'txn', 'पेमेंट', 'payment')) {
+      if (pending.length) {
+        reply = `आपके ${pending.length} पेमेंट अभी पेंडिंग ${pending.length > 1 ? 'हैं' : 'है'}। पेमेंट हिस्ट्री खोलिए, यूटीआर नंबर और स्क्रीनशॉट सबमिट कीजिए। अगर पैसे नहीं भेजे हैं तो ट्रांजैक्शन कैंसिल कर दीजिए। अगर पैसे कट गए हैं और वेरीफाई नहीं हुआ है, तो कैंसिल मत कीजिए — यूटीआर सबमिट कीजिए।`;
+        actions = [['history', '⏳ पेमेंट हिस्ट्री खोलें'], ['help', '💬 सपोर्ट']];
+      } else {
+        reply = 'अभी आपका कोई पेमेंट पेंडिंग नहीं है। अगर आप पैसे जोड़ना चाहते हैं तो ऐड फंड्स पर क्लिक कीजिए। पुराने पेमेंट आप पेमेंट हिस्ट्री में देख सकते हैं।';
+        actions = [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री']];
+      }
+    } else if (has('add fund', 'addfund', 'deposit', 'डिपॉजिट', 'पैसे डाल', 'पैसे जोड़', 'पैसा जोड़', 'वॉलेट', 'wallet', 'recharge', 'बैलेंस बढ़', 'balance add', 'top up', 'topup', 'ऐड फंड')) {
+      reply = 'वॉलेट में पैसे जोड़ने के लिए ऐड फंड्स पर क्लिक कीजिए, दस से पांच हज़ार रुपये तक की राशि डालिए और पे करने के लिए क्लिक कीजिए। पेमेंट सफल होते ही पैसे तुरंत वॉलेट में जुड़ जाएँगे। अगर पेमेंट पेंडिंग दिखे तो पेमेंट हिस्ट्री में यूटीआर और स्क्रीनशॉट सबमिट कीजिए।';
+      actions = [['funds', '💰 ऐड फंड्स खोलें'], ['history', '⏳ पेमेंट हिस्ट्री']];
+    } else if (has('card', 'कार्ड', ' cc', 'क्रेडिट कार्ड', 'debit card', 'डेबिट')) {
+      reply = 'कार्ड खरीदने के लिए ऊपर कार्ड टैब पर क्लिक कीजिए। कार्ड खरीदने से पहले वॉलेट में उसकी कीमत के बराबर बैलेंस होना चाहिए। खरीदने पर ऑर्डर माय ऑर्डर में आ जाएगा और एडमिन अप्रूवल के बाद कार्ड डिटेल्स वहीं मिल जाएँगी।';
+      actions = [['cards', '💳 कार्ड देखें'], ['funds', '💰 ऐड फंड्स'], ['orders', '📦 माय ऑर्डर']];
+    } else if (has('panel', 'पैनल', ' key', 'की ', ' pc', 'पीसी', 'login', 'लॉगिन', ' mod', 'मॉड', 'buy', 'खरीद')) {
+      reply = 'पैनल खरीदने के लिए पैनल टैब खोलिए, अपना पैनल चुनिए और बाय पर क्लिक कीजिए। फिर ड्यूरेशन चुनिए — सिर्फ़ वही ड्यूरेशन दिखेंगे जो एडमिन ने सेट किए हैं। वॉलेट से पैसे कटने के बाद पीसी पैनल की लॉगिन आईडी और पासवर्ड तुरंत माय ऑर्डर में मिल जाएगा।';
+      actions = [['panels', '🛡️ पैनल देखें'], ['funds', '💰 ऐड फंड्स'], ['orders', '📦 माय ऑर्डर']];
+    } else if (has('order', 'ऑर्डर', 'माय ऑर्डर', 'my order')) {
+      reply = 'आपके सारे ऑर्डर और पैनल की लॉगिन डिटेल्स माय ऑर्डर में मिलेंगे। ऑर्डर पेंडिंग हो तो एडमिन जल्द ही डिटेल्स भेज देगा। अगर ऑर्डर रिजेक्ट होता है तो पूरे पैसे वापस वॉलेट में आ जाते हैं।';
+      actions = [['orders', '📦 माय ऑर्डर खोलें'], ['help', '💬 सपोर्ट']];
+    } else if (has('price', 'कीमत', 'दाम', 'rate', 'रेट', 'duration', 'ड्यूरेशन', 'kitne', 'कितने', 'rupee', 'रुपये', 'plan', 'प्लान')) {
+      reply = 'हर पैनल की कीमत और ड्यूरेशन एडमिन सेट करता है। पैनल पर क्लिक करने पर आपको सिर्फ़ वही ड्यूरेशन दिखेंगे जिनकी कीमत एडमिन ने तय की है। प्रीमियम मेंबर्स को बीस प्रतिशत छूट मिलती है।';
+      actions = [['panels', '🛡️ पैनल देखें'], ['cards', '💳 कार्ड देखें']];
+    } else if (has('vip', 'premium', 'प्रीमियम', 'reseller', 'रेसेलर', 'discount', 'छूट', 'badge', 'बैज')) {
+      reply = 'प्रीमियम वी आई पी के लिए कुल पांच सौ रुपये डिपॉजिट कीजिए और वॉलेट में एक हज़ार रुपये या उससे ज़्यादा बैलेंस बनाए रखिए। इससे आपको तीस दिन तक बीस प्रतिशत छूट मिलेगी। वॉलेट खाली होने पर प्रीमियम हट सकता है।';
+      actions = [['funds', '💰 ऐड फंड्स'], ['help', '💬 हेल्प']];
+    } else if (has('song', 'music', 'गाना', 'गाने', 'म्यूजिक', 'संगीत', 'player', 'प्लेयर')) {
+      reply = 'संगीत सुनने के लिए स्क्रीन के नीचे बाईं तरफ म्यूजिक प्लेयर पर प्ले बटन दबाइए। एडमिन नए गाने जोड़ता है और वह सभी यूज़र्स को दिखते हैं।';
+      actions = [['panels', '🛡️ पैनल देखें'], ['help', '💬 हेल्प']];
+    } else if (has('refund', 'रिफंड', 'वापस', 'wapas')) {
+      reply = 'अगर आपका ऑर्डर रिजेक्ट होता है तो पूरे पैसे अपने आप वॉलेट में वापस आ जाते हैं। पेंडिंग पेमेंट कैंसिल करने पर कोई पैसा नहीं कटता। पैसे कट गए हों और पेमेंट पेंडिंग दिखे तो यूटीआर और स्क्रीनशॉट सबमिट कीजिए।';
+      actions = [['history', '⏳ पेमेंट हिस्ट्री'], ['help', '💬 सपोर्ट']];
+    } else if (has('help', 'support', 'मदद', 'सहायता', 'problem', 'प्रॉब्लम', 'समस्या', 'complaint', 'शिकायत', 'ticket', 'टिकट', 'contact')) {
+      reply = 'अगर कोई समस्या है तो सपोर्ट बटन दबाइए और अपनी टिकट बनाइए। एडमिन जवाब देगा। पेमेंट की समस्या में यूटीआर नंबर और स्क्रीनशॉट साथ भेजिए।';
+      actions = [['help', '💬 सपोर्ट खोलें'], ['history', '⏳ पेमेंट हिस्ट्री']];
+    } else if (has('hello', ' hi', 'hey', 'नमस्ते', 'हेलो', 'हाय', 'namaste', 'good morning', 'good evening') || lower === 'hi') {
+      reply = 'नमस्ते! मैं इशू ए आई गाइड हूँ। आप मुझसे पेमेंट, ऐड फंड्स, पैनल, कार्ड या ऑर्डर के बारे में कुछ भी पूछ सकते हैं।';
+      actions = aiActionsFor('greet');
+    } else {
+      reply = 'माफ़ कीजिए, मैं समझ नहीं पाई। आप नीचे दिए बटन चुनिए या पूछिए — पेमेंट पेंडिंग, ऐड फंड्स, पैनल, कार्ड, माय ऑर्डर, या सपोर्ट।';
+      actions = [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री'], ['panels', '🛡️ पैनल'], ['help', '💬 सपोर्ट']];
+    }
+    aiAddBubble(reply, 'bot', actions);
+    aiState.lastAnswer = reply;
+    window.__aiLastAnswer = reply;
+    aiSpeak(reply);
+    return reply;
+  }
+
+  function initAI() {
+    const fab = $('aiFab'), panel = $('aiPanel'), closeBtn = $('aiCloseBtn'), muteBtn = $('aiMuteBtn');
+    const form = $('aiForm'), input = $('aiInput'), msgs = $('aiMessages'), chips = $('aiChips');
+    if (!fab || !panel) return;
+
+    if ('speechSynthesis' in window) {
+      const refreshVoices = () => { aiPickVoice(); };
+      try {
+        window.speechSynthesis.getVoices();
+        if (typeof window.speechSynthesis.addEventListener === 'function') window.speechSynthesis.addEventListener('voiceschanged', refreshVoices);
+        else window.speechSynthesis.onvoiceschanged = refreshVoices;
+      } catch (e) {}
+    }
+
+    // Unlock speech synthesis on the very first user gesture (required for PC + mobile autoplay policies)
+    const unlock = () => aiUnlock();
+    document.addEventListener('pointerdown', unlock, { capture: true });
+    document.addEventListener('click', unlock, { capture: true });
+    document.addEventListener('keydown', unlock, { capture: true });
+
+    const syncMuteUi = () => {
+      if (!muteBtn) return;
+      muteBtn.classList.toggle('muted', aiState.muted);
+      const on = muteBtn.querySelector('.ai-ico-sound'), off = muteBtn.querySelector('.ai-ico-mute');
+      if (on) on.classList.toggle('hidden', aiState.muted);
+      if (off) off.classList.toggle('hidden', !aiState.muted);
+      muteBtn.setAttribute('title', aiState.muted ? 'Voice off — click to enable' : 'Voice on — click to mute');
+    };
+    syncMuteUi();
+
+    fab.addEventListener('click', () => {
+      aiUnlock();
+      if (panel.classList.contains('hidden')) {
+        const first = !aiState.greeted;
+        aiOpenPanel();
+        if (first) {
+          const pending = aiPendingTxns();
+          const ev = pending.length ? 'greet_pending' : 'greet';
+          aiSpeak(aiText(ev, { count: pending.length }));
+        }
+      } else {
+        panel.classList.add('hidden');
+      }
+    });
+    closeBtn && closeBtn.addEventListener('click', () => panel.classList.add('hidden'));
+    muteBtn && muteBtn.addEventListener('click', () => {
+      aiState.muted = !aiState.muted;
+      localStorage.setItem(AI_MUTE_KEY, aiState.muted ? '1' : '0');
+      if (aiState.muted) { try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {} }
+      else aiSpeak('आवाज़ चालू है।');
+      syncMuteUi();
+    });
+    form && form.addEventListener('submit', e => {
+      e.preventDefault();
+      if (!currentUser) return;
+      const q = ((input && input.value) || '').trim();
+      if (!q) return;
+      if (input) input.value = '';
+      aiOpenPanel();
+      aiAddBubble(q, 'user');
+      aiUnlock();
+      aiAnswer(q);   // synchronous → speech stays inside the user gesture (mobile safe)
+    });
+    chips && chips.addEventListener('click', e => {
+      const chip = e.target.closest('.ai-chip'); if (!chip) return;
+      const key = chip.getAttribute('data-ai');
+      aiUnlock();
+      if (key === 'funds' || key === 'panels' || key === 'cards' || key === 'orders' || key === 'help') { aiAction(key); return; }
+      aiOpenPanel();
+      if (key === 'pending') {
+        aiAddBubble('पेमेंट पेंडिंग', 'user');
+        const pending = aiPendingTxns();
+        let reply, acts;
+        if (pending.length) {
+          reply = `आपके ${pending.length} पेमेंट पेंडिंग ${pending.length > 1 ? 'हैं' : 'है'}। पेमेंट हिस्ट्री खोलिए, यूटीआर और स्क्रीनशॉट सबमिट कीजिए, या ट्रांजैक्शन कैंसिल कर दीजिए।`;
+          acts = [['history', '⏳ पेमेंट हिस्ट्री खोलें'], ['help', '💬 सपोर्ट']];
+        } else {
+          reply = 'अभी कोई पेमेंट पेंडिंग नहीं है। नया पेमेंट करने के लिए ऐड फंड्स पर क्लिक कीजिए।';
+          acts = [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री']];
+        }
+        aiAddBubble(reply, 'bot', acts);
+        aiSpeak(reply);
+      }
+    });
+    msgs && msgs.addEventListener('click', e => {
+      const b = e.target.closest('[data-ai-act]'); if (!b) return;
+      aiAction(b.getAttribute('data-ai-act'));
+    });
+  }
+
+  /* Show/hide store-only chrome (music dock + AI guide) and reset AI state on logout/owner pages */
+  function syncStoreChrome() {
+    const inStore = !!(currentUser && app && !app.classList.contains('hidden'));
+    document.body.classList.toggle('in-store', inStore);
+    const fab = $('aiFab');
+    if (fab) fab.classList.toggle('hidden', !inStore);
+    if (!inStore) {
+      const panel = $('aiPanel'); if (panel) panel.classList.add('hidden');
+      if (aiState.greetTimer) { clearTimeout(aiState.greetTimer); aiState.greetTimer = null; }
+      if (aiState.greeted) {
+        aiState.greeted = false;
+        const msgs = $('aiMessages'); if (msgs) msgs.innerHTML = '';
+      }
+      try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) {}
+      if (music.playing && music.player && typeof music.player.pauseVideo === 'function') { try { music.player.pauseVideo(); } catch (e) {} }
+      aiState.unlocked = false;
+    } else {
+      renderMusicUI();
+      aiOnEnter();
+      if (currentOwner) {
+        // owner page never shows the store chrome (defensive)
+        if (fab) fab.classList.add('hidden');
+      }
+    }
+  }
+
+  /* ─────────── Init ─────────── */
+  initMusic();
+  initAI();
   fbInit();
   setAuthMode('login');
   renderGrid();

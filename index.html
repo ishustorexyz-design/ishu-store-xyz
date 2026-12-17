@@ -3,12 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ISHU STORE XYZ</title>
-<link rel="icon" type="image/png" href="assets/img/logo/login-logo.png">
+<title>ISHU STORE XYZ — Premium Panels, Cards & Mods</title>
+<meta name="theme-color" content="#0B0A0F">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/img/logo/favicon.png">
+<link rel="icon" type="image/png" sizes="96x96" href="assets/img/logo/favicon-96.png">
+<link rel="apple-touch-icon" href="assets/img/logo/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://i.ytimg.com">
 <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Cinzel:wght@700;900&family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=33">
+<link rel="stylesheet" href="css/style.css?v=35">
 </head>
 <body>
 
@@ -140,6 +145,10 @@
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v12M8.5 9.5a2.5 2.5 0 0 1 2.5-2h2a2 2 0 0 1 0 4H11a2 2 0 0 0 0 4h2a2.5 2.5 0 0 0 2.5-2"/></svg>
       Set Panel Price
     </button>
+    <button class="omenu-item" data-o="songs">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      Songs
+    </button>
     <div class="owner-menu-foot">
       <button id="ownerLogoutBtn" class="btn btn-sm btn-ghost">Back to Store</button>
     </div>
@@ -154,6 +163,7 @@
     <div id="ownerPanels" class="owner-pane hidden"></div>
     <div id="ownerTxns" class="owner-pane hidden"></div>
     <div id="ownerPrices" class="owner-pane hidden"></div>
+    <div id="ownerSongs" class="owner-pane hidden"></div>
   </section>
 </div>
 
@@ -619,6 +629,78 @@
   Support
 </button>
 
+<!-- ═══════════ YOUTUBE MUSIC DOCK (PC + Mobile) ═══════════ -->
+<div id="musicDock" class="music-dock" data-expanded="false" aria-label="ISHU Music Player">
+  <div class="md-main">
+    <div class="md-thumb" id="mdThumb">
+      <div id="ytPlayerHost" class="md-yt-host"></div>
+      <img id="mdCover" class="md-cover" src="https://i.ytimg.com/vi/m9jNSdGPGjs/hqdefault.jpg" alt="" loading="lazy">
+      <button id="mdPlayBtn" class="md-play" type="button" title="Play / Pause" aria-label="Play or pause music">
+        <svg class="md-ico md-ico-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="md-ico md-ico-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+      </button>
+    </div>
+    <div class="md-meta">
+      <span class="md-eyebrow"><i class="md-live-dot"></i> ISHU MUSIC</span>
+      <div class="md-title-wrap"><span class="md-title" id="mdTitle">Theme Song — Tap to Play</span></div>
+    </div>
+    <div class="md-controls">
+      <button id="mdPrevBtn" class="md-ctrl" type="button" title="Previous song" aria-label="Previous song">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14l-11-7z"/></svg>
+      </button>
+      <button id="mdNextBtn" class="md-ctrl" type="button" title="Next song" aria-label="Next song">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5l11 7-11 7z"/></svg>
+      </button>
+      <button id="mdExpandBtn" class="md-ctrl md-expand" type="button" title="Expand player" aria-label="Expand player">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 15l6-6 6 6"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="md-body" id="mdBody">
+    <div class="md-playlist" id="mdPlaylist"></div>
+  </div>
+</div>
+
+<!-- ═══════════ ISHU AI GUIDE (Hindi Female Voice Assistant) ═══════════ -->
+<button id="aiFab" class="ai-fab hidden" type="button" title="ISHU AI Guide — हिन्दी वॉइस असिस्टेंट" aria-label="Open AI Guide">
+  <span class="ai-fab-ring"></span>
+  <span class="ai-fab-ico">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M19 14l.9 2.2 2.1.8-2.1.9L19 20l-.9-2.1-2.1-.9 2.1-.8L19 14z"/><path d="M5 15l.7 1.7 1.8.7-1.8.7L5 19.8l-.7-1.7-1.8-.7 1.8-.7L5 15z"/></svg>
+  </span>
+  <span class="ai-fab-label">AI Guide</span>
+</button>
+<section id="aiPanel" class="ai-panel hidden" aria-label="ISHU AI Guide">
+  <header class="ai-head">
+    <div class="ai-avatar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg>
+    </div>
+    <div class="ai-head-info">
+      <strong>ISHU AI Guide</strong>
+      <span><i class="ai-live-dot"></i> हिन्दी वॉइस असिस्टेंट</span>
+    </div>
+    <button id="aiMuteBtn" class="ai-hbtn" type="button" title="Voice on/off" aria-label="Toggle voice">
+      <svg class="ai-ico-sound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+      <svg class="ai-ico-mute hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
+    </button>
+    <button id="aiCloseBtn" class="ai-hbtn" type="button" title="Close" aria-label="Close AI Guide">✕</button>
+  </header>
+  <div id="aiMessages" class="ai-messages" aria-live="polite"></div>
+  <div id="aiChips" class="ai-chips">
+    <button class="ai-chip" type="button" data-ai="funds">💰 Add Funds</button>
+    <button class="ai-chip" type="button" data-ai="panels">🛡️ Panels</button>
+    <button class="ai-chip" type="button" data-ai="cards">💳 Cards</button>
+    <button class="ai-chip" type="button" data-ai="orders">📦 My Orders</button>
+    <button class="ai-chip" type="button" data-ai="pending">⏳ Pending Payment</button>
+    <button class="ai-chip" type="button" data-ai="help">💬 Help</button>
+  </div>
+  <form id="aiForm" class="ai-input-row" autocomplete="off">
+    <input id="aiInput" class="ai-input" type="text" placeholder="कुछ पूछें... (payment pending, how to buy)" maxlength="200">
+    <button type="submit" class="ai-send" title="Send" aria-label="Send">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+    </button>
+  </form>
+</section>
+
 <!-- ═══════════ OWNER: USER BIODATA MODAL ═══════════ -->
 <div id="ownerBiodataModal" class="modal hidden">
   <div class="modal-card modal-wide biodata-card">
@@ -757,6 +839,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
 <script src="js/firebase-config.js"></script>
-<script src="js/app.js?v=45"></script>
+<script src="js/app.js?v=47"></script>
 </body>
 </html>
