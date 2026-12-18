@@ -3037,6 +3037,7 @@ const ordersModal   = $('ordersModal');
   async function openUserSupport() {
     if (!currentUser) { showToast('Login first'); return; }
     supportModal.classList.remove('hidden');
+    aiSayContext('support_open', 'सपोर्ट विंडो खुल गई है। अपनी समस्या लिखिए और टिकट बनाइए। एडमिन जल्द जवाब देगा।');
     const uLower = currentUser.username.toLowerCase();
 
     // 1. Cross-device continuity: query active OPEN ticket for this user from Firestore
@@ -3517,6 +3518,7 @@ setInterval(refreshLiveStore, 2000);
       document.querySelectorAll('[data-nav="panels"]').forEach(n => n.classList.add('active'));
     }
     renderGrid();
+    aiSectionObserver(tab);
   }
 
   tabPanels.addEventListener('click', () => openSection('panels'));
@@ -3637,7 +3639,7 @@ setInterval(refreshLiveStore, 2000);
       if (wal < base) {
         showToast('Insufficient balance — pehle wallet me Add Funds karo');
         aiNotify('insufficient_balance', { cost: base, balance: wal, need: base - wal });
-        openDeposit();
+        openDeposit(true);
         return;
       }
       currentUser.wallet = wal - base;
@@ -3646,7 +3648,7 @@ setInterval(refreshLiveStore, 2000);
       commit();
       renderProfile();
       showToast('Order placed — admin approval ka wait karo');
-      openOrders();
+      openOrders(true);
       aiNotify('order_placed', { item: name, type: 'card' }, { open: false });
       return;
     }
@@ -3702,10 +3704,17 @@ setInterval(refreshLiveStore, 2000);
       if (!item) return;
       durationList.querySelectorAll('.duration-item').forEach(el => el.classList.remove('selected'));
       item.classList.add('selected');
+      const idxNow = parseInt(item.getAttribute('data-idx'), 10);
+      const nm = ((item.querySelector('.dur-name') || {}).textContent || '').trim();
+      const payload = window._buyPayload || {};
+      const basePr = (payload.prices && typeof payload.prices[idxNow] === 'number') ? payload.prices[idxNow] : null;
+      const shownPrice = (basePr != null && isFinite(basePr)) ? (isPremiumActive() ? round5(basePr * 0.8) : basePr) : 0;
+      aiSayContext('duration_pick', (nm || 'ड्यूरेशन') + ' चुना गया है' + (shownPrice ? ', कीमत ' + shownPrice + ' रुपये' : '') + '। अब कन्फर्म बाय दबाइए।');
     };
 
     window._buyPayload = { name, type, img, prices: panelPrices(name) };
     durationModal.classList.remove('hidden');
+    aiSayContext('duration_open', 'ड्यूरेशन विंडो खुल गई है। अपना ड्यूरेशन चुनिए, कीमत अपने आप बदल जाएगी, फिर कन्फर्म बाय दबाइए।');
   };
 
   /* ISHU Auth (APP-HKFARM) — live license server config.
@@ -3743,7 +3752,7 @@ setInterval(refreshLiveStore, 2000);
       closeAllModals();
       showToast('Insufficient balance — add funds');
       aiNotify('insufficient_balance', { cost, balance: wal, need: cost - wal }, { open: false });
-      openDeposit();
+      openDeposit(true);
       return;
     }
     const isPc = PC_PANELS.some(p => p.name === payload.name);
@@ -3797,7 +3806,7 @@ setInterval(refreshLiveStore, 2000);
         commit();
         renderProfile();
         closeAllModals();
-        openOrders();
+        openOrders(true);
         showToast('Order placed — admin panel key bhejega');
         aiNotify('order_placed', { item: fullItem, type: 'panel', pending: true }, { open: false });
       };
@@ -3837,7 +3846,7 @@ setInterval(refreshLiveStore, 2000);
           commit();
           renderProfile();
           closeAllModals();
-          openOrders();
+          openOrders(true);
           showToast('🎉 PC Login Credentials Ready! Orders me check karein');
           aiNotify('pc_key_ready', { item: fullItem, type: 'panel' }, { open: false });
         } else {
@@ -3857,7 +3866,7 @@ setInterval(refreshLiveStore, 2000);
     commit();
     renderProfile();
     closeAllModals();
-    openOrders();
+    openOrders(true);
     showToast('Order placed — admin panel key bhejega');
     aiNotify('order_placed', { item: fullItem, type: 'panel' }, { open: false });
   });
@@ -3874,10 +3883,11 @@ setInterval(refreshLiveStore, 2000);
     saveOrders(orders);
   }
 
-  function openOrders() {
+  function openOrders(silent) {
     if (!currentUser) return;
     renderOrders();
     ordersModal.classList.remove('hidden');
+    if (!silent) aiSayContext('orders_open', 'ये आपके ऑर्डर हैं। पेंडिंग ऑर्डर का स्टेटस यहीं दिखेगा। अगर ऑर्डर रिजेक्ट हो तो पैसे वॉलेट में वापस आ जाएँगे।');
   }
   /* ─────────── Order Expiry & Auto-Cleanup Logic ─────────── */
   function getOrderExpiryTime(o) {
@@ -4011,13 +4021,14 @@ setInterval(refreshLiveStore, 2000);
   closeOrdersBtn.addEventListener('click', () => ordersModal.classList.add('hidden'));
 
   /* ─────────── Deposit (gateway later — QR active) ─────────── */
-  function openDeposit() {
+  function openDeposit(silent) {
     if (!currentUser) { showToast('Login first'); return; }
     depositAmount.value = '';
     depositModal.classList.remove('hidden');
+    if (!silent) aiSayContext('deposit_open', 'ऐड फंड्स विंडो खुल गई है। दस से पांच हज़ार रुपये तक की राशि डालिए और कन्फर्म पे बटन दबाइए।');
   }
-  openDepositBtn.addEventListener('click', openDeposit);
-  walletPill.addEventListener('click', openDeposit);
+  openDepositBtn.addEventListener('click', () => openDeposit());
+  walletPill.addEventListener('click', () => openDeposit());
   closeDepositBtn.addEventListener('click', () => depositModal.classList.add('hidden'));
 
   document.querySelectorAll('.q-btn').forEach(btn => {
@@ -4029,7 +4040,7 @@ setInterval(refreshLiveStore, 2000);
   /* ─────────── Razorpay checkout ─────────── */
   // Live key_id ONLY (public / client-safe). Razorpay key_secret is NEVER embedded in this static site.
   const RAZORPAY_KEY = 'rzp_live_TqTSHcp4jxHPea';
-  const RAZORPAY_THEME = '#FF5F6D';
+  const RAZORPAY_THEME = '#FF2442';
   const MIN_DEPOSIT = 10;
   const MAX_DEPOSIT = 5000;
 
@@ -4618,9 +4629,10 @@ setInterval(refreshLiveStore, 2000);
     requestAnimationFrame(animateGlow);
   }
 
-  /* ─────────── Init ─────────── */
   /* ═══════════════════════════════════════════════════════════════
-     YOUTUBE MUSIC JUKEBOX (PC + Mobile, synced via Firestore)
+     INVISIBLE YOUTUBE MUSIC (PC + Mobile, synced via Firestore)
+     — plays automatically in the background, no customer UI.
+     — owner manages the playlist from Owner Panel → Songs.
      ═══════════════════════════════════════════════════════════════ */
   const DEFAULT_SONG = {
     id: 'song_default_1',
@@ -4672,7 +4684,8 @@ setInterval(refreshLiveStore, 2000);
 
   const music = {
     index: 0, ytReady: false, apiPromise: null, player: null, playerFor: '',
-    playing: false, pendingPlay: false, expanded: false
+    playing: false, pendingPlay: false, unlocked: false, ducked: false,
+    creating: false, playerPromise: null, errorSkips: 0
   };
   let ytApiResolve = null;
 
@@ -4698,44 +4711,37 @@ setInterval(refreshLiveStore, 2000);
     return music.apiPromise;
   }
 
-  function renderMusicUI() {
-    const dock = $('musicDock'); if (!dock) return;
-    const list = loadSongsWrap().list;
-    const titleEl = $('mdTitle'), cover = $('mdCover'), thumb = $('mdThumb'), pl = $('mdPlaylist');
-    if (!list.length) {
-      music.index = -1; music.playing = false;
-      dock.classList.remove('is-playing');
-      if (titleEl) titleEl.textContent = 'No songs added yet';
-      if (cover) cover.removeAttribute('src');
-      if (pl) pl.innerHTML = '<div class="md-empty">Abhi koi song add nahi hua</div>';
-      return;
-    }
-    if (music.index < 0 || music.index >= list.length) music.index = 0;
-    const song = list[music.index];
-    if (titleEl) titleEl.textContent = song.title || 'YouTube Song';
-    if (cover) cover.src = 'https://i.ytimg.com/vi/' + song.youtubeId + '/hqdefault.jpg';
-    if (thumb) thumb.classList.toggle('is-ready', !!(music.player && music.playerFor === song.youtubeId));
-    if (pl) {
-      pl.innerHTML = list.map((s, i) => `
-        <button type="button" class="md-pl-item ${i === music.index ? 'active' : ''}" data-mi="${i}">
-          <span class="md-pl-thumb"><img src="https://i.ytimg.com/vi/${s.youtubeId}/default.jpg" alt="" loading="lazy"><span class="md-pl-eq"><i></i><i></i><i></i></span></span>
-          <span class="md-pl-meta"><strong>${escapeHtml(s.title || 'YouTube Song')}</strong><small>${i === music.index && music.playing ? 'Now Playing' : 'YouTube Song'}</small></span>
-        </button>`).join('');
-    }
-    dock.classList.toggle('is-playing', !!music.playing);
+  function musicInStore() {
+    return !!(currentUser && app && !app.classList.contains('hidden') && !currentOwner &&
+      document.body.classList.contains('in-store'));
   }
 
-  window.__musicRefresh = function() {
-    const list = loadSongsWrap().list;
-    if (!list.length) music.index = -1;
-    else if (music.index < 0 || music.index >= list.length) music.index = 0;
-    renderMusicUI();
-  };
+  function musicApplyAudible() {
+    const p = music.player;
+    if (!p) return;
+    try {
+      if (musicInStore() && music.unlocked) {
+        if (typeof p.unMute === 'function') p.unMute();
+        if (typeof p.setVolume === 'function') p.setVolume(music.ducked ? 25 : 100);
+      } else {
+        if (typeof p.mute === 'function') p.mute();
+        if (typeof p.setVolume === 'function') p.setVolume(100);
+      }
+    } catch (e) { console.warn('Music audio sync:', e); }
+  }
+
+  function musicPause() {
+    music.playing = false;
+    if (music.player && typeof music.player.pauseVideo === 'function') {
+      try { music.player.pauseVideo(); } catch (e) {}
+    }
+  }
 
   function ensureMusicPlayer() {
-    return loadYouTubeApi().then(() => {
+    if (music.player) return Promise.resolve(music.player);
+    if (music.playerPromise) return music.playerPromise;
+    music.playerPromise = loadYouTubeApi().then(() => {
       if (!(window.YT && window.YT.Player)) throw new Error('YouTube API unavailable');
-      if (music.player) return music.player;
       const list = loadSongsWrap().list;
       if (!list.length) throw new Error('No songs');
       if (music.index < 0 || music.index >= list.length) music.index = 0;
@@ -4743,113 +4749,220 @@ setInterval(refreshLiveStore, 2000);
       return new Promise((resolve, reject) => {
         let player;
         try {
-          player = new YT.Player('ytPlayerHost', {
-            width: '320', height: '180', videoId: song.youtubeId,
-            playerVars: { autoplay: 0, controls: 0, playsinline: 1, disablekb: 1, modestbranding: 1, rel: 0, fs: 0, iv_load_policy: 3 },
+          player = new YT.Player('ytHiddenHost', {
+            width: 320, height: 180, videoId: song.youtubeId,
+            playerVars: {
+              autoplay: 0, controls: 0, playsinline: 1, disablekb: 1,
+              modestbranding: 1, rel: 0, fs: 0, iv_load_policy: 3, mute: 1
+            },
             events: {
               onReady: () => {
                 music.player = player;
                 music.ytReady = true;
+                music.errorSkips = 0;
                 const curList = loadSongsWrap().list;
-                const curSong = (music.index >= 0 && curList[music.index]) ? curList[music.index] : song;
+                if (music.index < 0 || music.index >= curList.length) music.index = 0;
+                const curSong = curList[music.index] || song;
                 music.playerFor = curSong.youtubeId;
-                const thumb = $('mdThumb'); if (thumb) thumb.classList.add('is-ready');
                 try {
-                  if (curSong.youtubeId !== song.youtubeId) {
-                    if (music.pendingPlay) player.loadVideoById(curSong.youtubeId);
-                    else player.cueVideoById(curSong.youtubeId);
-                  } else if (music.pendingPlay) {
-                    player.playVideo();
+                  if (typeof player.mute === 'function') player.mute();
+                  if (typeof player.setVolume === 'function') player.setVolume(100);
+                  if (music.unlocked) {
+                    if (typeof player.unMute === 'function') player.unMute();
+                    if (typeof player.setVolume === 'function') player.setVolume(music.ducked ? 25 : 100);
+                  }
+                  if (musicInStore()) {
+                    if (curSong.youtubeId !== song.youtubeId) player.loadVideoById(curSong.youtubeId);
+                    else player.playVideo();
                   }
                 } catch (e) { console.warn('YT ready play:', e); }
                 music.pendingPlay = false;
-                renderMusicUI();
                 resolve(player);
               },
               onStateChange: ev => {
                 const st = ev && ev.data;
-                if (st === 1) music.playing = true;
-                else if (st === 2 || st === 5) music.playing = false;
-                else if (st === 0) { music.playing = false; renderMusicUI(); selectMusicSong(music.index + 1, true); return; }
-                renderMusicUI();
+                if (st === 1) {
+                  music.playing = true;
+                  music.errorSkips = 0;
+                } else if (st === 2 || st === 5) {
+                  music.playing = false;
+                } else if (st === 0) {
+                  music.playing = false;
+                  if (musicInStore()) {
+                    const curList = loadSongsWrap().list;
+                    if (curList.length) selectMusicSong((music.index + 1) % curList.length, true);
+                  }
+                }
               },
               onError: ev => {
                 console.warn('YouTube player error:', ev && ev.data);
                 music.playing = false;
-                renderMusicUI();
+                if (musicInStore()) {
+                  const curList = loadSongsWrap().list;
+                  if (curList.length > 1 && music.errorSkips < curList.length) {
+                    music.errorSkips += 1;
+                    setTimeout(() => {
+                      if (!musicInStore()) return;
+                      const latest = loadSongsWrap().list;
+                      if (latest.length) selectMusicSong((music.index + 1) % latest.length, true);
+                    }, 900);
+                  }
+                }
               }
             }
           });
         } catch (e) { reject(e); }
       });
     });
+    music.playerPromise.catch(() => { music.playerPromise = null; });
+    return music.playerPromise;
+  }
+
+  function musicEnsureAutoPlay() {
+    if (!musicInStore()) return;
+    const list = loadSongsWrap().list;
+    if (!list.length) { musicPause(); return; }
+    if (music.index < 0 || music.index >= list.length) music.index = 0;
+    const song = list[music.index];
+    if (!music.player) {
+      if (music.creating) return;
+      music.creating = true;
+      music.pendingPlay = true;
+      ensureMusicPlayer().then(() => {
+        music.creating = false;
+        if (!musicInStore() || !music.player) return;
+        const fresh = loadSongsWrap().list;
+        if (!fresh.length) { musicPause(); return; }
+        if (music.index < 0 || music.index >= fresh.length) music.index = 0;
+        const cur = fresh[music.index];
+        if (music.playerFor !== cur.youtubeId) {
+          music.playerFor = cur.youtubeId;
+          try { musicApplyAudible(); music.player.loadVideoById(cur.youtubeId); } catch (e) {}
+          return;
+        }
+        musicApplyAudible();
+        try {
+          const st = typeof music.player.getPlayerState === 'function' ? music.player.getPlayerState() : -1;
+          if (st !== 1 && st !== 3) music.player.playVideo();
+        } catch (e) {}
+      }).catch(err => {
+        music.creating = false;
+        music.pendingPlay = false;
+        console.warn('Music autoplay:', err);
+      });
+      return;
+    }
+    const p = music.player;
+    if (music.playerFor !== song.youtubeId) {
+      music.playerFor = song.youtubeId;
+      music.errorSkips = 0;
+      try {
+        musicApplyAudible();
+        p.loadVideoById(song.youtubeId);
+      } catch (e) { console.warn('Music load:', e); }
+      return;
+    }
+    musicApplyAudible();
+    try {
+      const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+      if (st !== 1 && st !== 3) p.playVideo();
+    } catch (e) {
+      try { p.playVideo(); } catch (e2) {}
+    }
   }
 
   function selectMusicSong(i, autoplay) {
     const list = loadSongsWrap().list;
-    if (!list.length) { renderMusicUI(); return; }
+    if (!list.length) { music.index = -1; musicPause(); return; }
     music.index = ((i % list.length) + list.length) % list.length;
     const song = list[music.index];
-    if (music.player && music.playerFor !== song.youtubeId) {
+    if (!music.player) {
+      if (autoplay) musicEnsureAutoPlay();
+      return;
+    }
+    const p = music.player;
+    if (music.playerFor !== song.youtubeId) {
       music.playerFor = song.youtubeId;
       music.playing = false;
       try {
-        if (autoplay) music.player.loadVideoById(song.youtubeId);
-        else music.player.cueVideoById(song.youtubeId);
+        musicApplyAudible();
+        if (autoplay) p.loadVideoById(song.youtubeId);
+        else p.cueVideoById(song.youtubeId);
       } catch (e) { console.warn('Music switch:', e); }
-      const thumb = $('mdThumb'); if (thumb) thumb.classList.add('is-ready');
-    } else if (!music.player && autoplay) {
-      music.pendingPlay = true;
-      ensureMusicPlayer().catch(err => { music.pendingPlay = false; console.warn('Music player:', err); });
-    } else if (music.player && music.playerFor === song.youtubeId && autoplay && !music.playing) {
-      try { music.player.playVideo(); } catch (e) {}
+    } else if (autoplay) {
+      try {
+        musicApplyAudible();
+        const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+        if (st !== 1 && st !== 3) p.playVideo();
+      } catch (e) {}
     }
-    renderMusicUI();
   }
 
-  function musicTogglePlay() {
+  function musicUnlock() {
+    music.unlocked = true;
+    if (!musicInStore()) return;
+    musicEnsureAutoPlay();
+    const p = music.player;
+    if (p) {
+      try {
+        if (music.ducked) {
+          if (typeof p.setVolume === 'function') p.setVolume(25);
+        } else {
+          if (typeof p.unMute === 'function') p.unMute();
+          if (typeof p.setVolume === 'function') p.setVolume(100);
+        }
+        const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+        if (st !== 1 && st !== 3) p.playVideo();
+      } catch (e) {}
+    }
+  }
+
+  function musicSyncList(opts) {
+    opts = opts || {};
     const list = loadSongsWrap().list;
-    if (!list.length) { showToast('Abhi koi song nahi hai'); return; }
+    if (!list.length) {
+      music.index = -1;
+      music.playerFor = '';
+      musicPause();
+      return;
+    }
     if (music.index < 0 || music.index >= list.length) music.index = 0;
     const song = list[music.index];
-    if (music.player && music.playerFor === song.youtubeId) {
-      try { if (music.playing) music.player.pauseVideo(); else music.player.playVideo(); } catch (e) { console.warn('Play/pause:', e); }
+    if (!music.player) {
+      if (musicInStore()) musicEnsureAutoPlay();
       return;
     }
-    if (music.player) {
+    const p = music.player;
+    if (music.playerFor !== song.youtubeId) {
       music.playerFor = song.youtubeId;
-      music.pendingPlay = true;
-      try { music.player.loadVideoById(song.youtubeId); } catch (e) {}
-      return;
+      music.playing = false;
+      try {
+        musicApplyAudible();
+        if (musicInStore() || opts.force) p.loadVideoById(song.youtubeId);
+        else p.cueVideoById(song.youtubeId);
+      } catch (e) { console.warn('Music sync:', e); }
+    } else if (musicInStore() && opts.resume) {
+      try {
+        musicApplyAudible();
+        const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+        if (st !== 1 && st !== 3) p.playVideo();
+      } catch (e) {}
     }
-    music.pendingPlay = true;
-    ensureMusicPlayer().then(p => {
-      if (p && music.pendingPlay) { music.pendingPlay = false; try { p.playVideo(); } catch (e) {} }
-    }).catch(err => {
-      music.pendingPlay = false;
-      console.warn('Music player error:', err);
-      showToast('YouTube player load nahi hua — internet check karke dobara try karein');
-    });
   }
 
+  window.__musicRefresh = function() {
+    const list = loadSongsWrap().list;
+    if (!list.length) { music.index = -1; music.playerFor = ''; musicPause(); return; }
+    if (music.index < 0 || music.index >= list.length) music.index = 0;
+    musicSyncList({});
+  };
+
   function initMusic() {
-    const dock = $('musicDock'); if (!dock) return;
-    const playBtn = $('mdPlayBtn'), prevBtn = $('mdPrevBtn'), nextBtn = $('mdNextBtn'), expandBtn = $('mdExpandBtn'), pl = $('mdPlaylist');
-    playBtn && playBtn.addEventListener('click', e => { e.stopPropagation(); musicTogglePlay(); });
-    prevBtn && prevBtn.addEventListener('click', () => selectMusicSong(music.index - 1, true));
-    nextBtn && nextBtn.addEventListener('click', () => selectMusicSong(music.index + 1, true));
-    expandBtn && expandBtn.addEventListener('click', () => {
-      music.expanded = !music.expanded;
-      dock.setAttribute('data-expanded', music.expanded ? 'true' : 'false');
-      if (expandBtn) expandBtn.setAttribute('aria-expanded', music.expanded ? 'true' : 'false');
-      renderMusicUI();
-    });
-    pl && pl.addEventListener('click', e => {
-      const item = e.target.closest('.md-pl-item'); if (!item) return;
-      const i = parseInt(item.getAttribute('data-mi'), 10);
-      if (!isNaN(i)) selectMusicSong(i, true);
-    });
-    renderMusicUI();
+    const unlock = () => musicUnlock();
+    document.addEventListener('pointerdown', unlock, { capture: true });
+    document.addEventListener('touchstart', unlock, { capture: true, passive: true });
+    document.addEventListener('click', unlock, { capture: true });
+    document.addEventListener('keydown', unlock, { capture: true });
     loadYouTubeApi();
   }
 
@@ -4858,9 +4971,9 @@ setInterval(refreshLiveStore, 2000);
     if (!ownerSongs) return;
     const list = loadSongsWrap().list;
     ownerSongs.innerHTML = `
-      <h3 class="owner-subhead">YouTube Songs</h3>
+      <h3 class="owner-subhead">YouTube Songs (Background Music)</h3>
       <div class="verify-info">
-        <p>Yahan YouTube link daal kar naya song add karein — website ke music player me turant PC + Mobile dono par live ho jayega. Default song pehle se maujood hai.</p>
+        <p>Songs yahan se manage hote hain — customer ko koi player nahi dikhta, gaana apne aap PC + Mobile par background me chalta rehta hai. Naya YouTube link add karein, wo turant sabke liye live ho jayega. Default song pehle se maujood hai.</p>
       </div>
       <div class="song-add-card">
         <input type="text" id="songUrlInput" class="txn-input" placeholder="YouTube link paste karein (youtu.be / watch?v= / shorts)" autocomplete="off">
@@ -4903,10 +5016,9 @@ setInterval(refreshLiveStore, 2000);
         addedAt: Date.now()
       };
       saveSongs(fresh.concat(song));
-      if (music.index < 0) music.index = fresh.length;
-      showToast('Song add ho gaya ✅ — player me live hai');
+      window.__musicRefresh();
+      showToast('Song add ho gaya ✅ — store me turant live hai');
       renderOwnerSongs();
-      renderMusicUI();
     } finally {
       const b = document.getElementById('songAddBtn');
       if (b) { b.disabled = false; b.textContent = '＋ Add Song'; }
@@ -4921,31 +5033,34 @@ setInterval(refreshLiveStore, 2000);
     const wasCurrent = music.index === idx;
     const wasPlaying = music.playing;
     const nextList = cur.filter(s => s.id !== id);
-    if (wasCurrent) {
-      if (music.player && typeof music.player.stopVideo === 'function') { try { music.player.stopVideo(); } catch (e) {} }
-      music.playing = false;
-    }
-    saveSongs(nextList);
     if (!nextList.length) {
-      music.index = -1; music.pendingPlay = false; music.playing = false;
-    } else if (wasCurrent) {
-      music.index = Math.min(idx, nextList.length - 1);
-      if (music.player) selectMusicSong(music.index, wasPlaying);
-    } else if (idx < music.index) {
-      music.index -= 1;
+      music.index = -1;
+      saveSongs(nextList);
+      music.playerFor = '';
+      musicPause();
+    } else {
+      if (wasCurrent) music.index = Math.min(idx, nextList.length - 1);
+      else if (idx < music.index) music.index -= 1;
+      saveSongs(nextList);
+      musicSyncList({ force: true, resume: wasCurrent && wasPlaying && musicInStore() });
     }
     showToast((removed.title || 'Song') + ' delete ho gaya');
     renderOwnerSongs();
-    renderMusicUI();
   };
 
   /* ═══════════════════════════════════════════════════════════════
-     ISHU AI GUIDE — Hindi female voice payment assistant
+     ISHU AI GUIDE — Hindi female voice-first assistant
+     — proactively observes activity & speaks guidance
+     — no chips / action buttons; chat input + replies only
      ═══════════════════════════════════════════════════════════════ */
   const AI_MUTE_KEY = 'ishu_ai_muted';
   const aiState = {
-    muted: localStorage.getItem(AI_MUTE_KEY) === '1', unlocked: false, greeted: false,
-    greetTimer: null, voice: null, speaking: false, lastSpoken: '', lastEvent: '', lastAnswer: ''
+    muted: localStorage.getItem(AI_MUTE_KEY) === '1',
+    unlocked: false, greeted: false, greetTimer: null, voice: null,
+    speaking: false, busy: false, current: '', started: false, queue: [],
+    watchTimer: null, cancelTimer: null,
+    lastSpoken: '', lastSpokenAt: 0, lastEvent: '', lastAnswer: '',
+    lastGreeting: '', hintKeys: {}, enterAt: 0
   };
 
   function aiText(event, data) {
@@ -4954,7 +5069,7 @@ setInterval(refreshLiveStore, 2000);
     const n = Number(data.count || 1);
     switch (event) {
       case 'greet':
-        return 'नमस्ते! मैं इशू ए आई गाइड हूँ। बताइए, आपको क्या मदद चाहिए?';
+        return 'नमस्ते! मैं इशू ए आई गाइड हूँ। मैं आपकी खरीदारी में आवाज़ से मदद करूँगी। बताइए, आपको क्या चाहिए?';
       case 'greet_pending':
         return `नमस्ते! आपका ${n} पेमेंट अभी पेंडिंग है। कृपया पेमेंट हिस्ट्री खोलिए, यूटीआर नंबर और स्क्रीनशॉट सबमिट कीजिए, या अगर पैसे नहीं भेजे हैं तो ट्रांजैक्शन कैंसिल कर दीजिए।`;
       case 'payment_success':
@@ -4983,29 +5098,6 @@ setInterval(refreshLiveStore, 2000);
         return `ऐड फंड्स में राशि डालिए और पे कीजिए। पेमेंट सफल होते ही पैसे वॉलेट में जुड़ जाएँगे।`;
       default:
         return '';
-    }
-  }
-
-  function aiActionsFor(event) {
-    switch (event) {
-      case 'greet': case 'greet_pending':
-        return [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री'], ['panels', '🛡️ पैनल'], ['help', '💬 हेल्प']];
-      case 'payment_success':
-        return [['panels', '🛡️ पैनल देखें'], ['cards', '💳 कार्ड देखें'], ['orders', '📦 माय ऑर्डर']];
-      case 'payment_failed':
-        return [['history', '⏳ पेमेंट हिस्ट्री'], ['funds', '💰 ऐड फंड्स']];
-      case 'payment_pending':
-        return [['history', '⏳ पेमेंट हिस्ट्री'], ['funds', '💰 नया पेमेंट']];
-      case 'insufficient_balance': case 'deposit_invalid':
-        return [['funds', '💰 ऐड फंड्स']];
-      case 'order_placed': case 'pc_key_ready':
-        return [['orders', '📦 माय ऑर्डर'], ['panels', '🛡️ पैनल']];
-      case 'txn_cancelled': case 'txn_expired':
-        return [['funds', '💰 नया पेमेंट'], ['panels', '🛡️ पैनल']];
-      case 'txn_submitted': case 'txns_pending':
-        return [['history', '⏳ पेमेंट हिस्ट्री'], ['help', '💬 सपोर्ट']];
-      default:
-        return [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री'], ['help', '💬 हेल्प']];
     }
   }
 
@@ -5041,47 +5133,184 @@ setInterval(refreshLiveStore, 2000);
     return aiState.voice;
   }
 
-  function aiSpeak(text) {
+  function aiVoiceAvailable() {
+    return ('speechSynthesis' in window) && (typeof SpeechSynthesisUtterance !== 'undefined');
+  }
+
+  function aiSetSpeaking(on) {
+    aiState.speaking = !!on;
+    const fab = $('aiFab');
+    if (fab) fab.classList.toggle('speaking', !!on);
+    document.body.classList.toggle('ai-speaking', !!on);
+  }
+
+  function aiDuck(on) {
+    music.ducked = !!on;
+    const p = music.player;
+    if (!p || typeof p.setVolume !== 'function') return;
+    try { p.setVolume(on ? 25 : 100); } catch (e) {}
+  }
+
+  function aiPumpQueue() {
+    if (aiState.muted || aiState.busy || !aiVoiceAvailable()) return false;
+    if (!aiState.queue.length) return false;
+    const next = aiState.queue.shift();
+    aiSpeakNow(next);
+    return true;
+  }
+
+  function aiSpeakNow(text) {
+    if (!aiVoiceAvailable()) return;
+    let u;
+    try {
+      const ss = window.speechSynthesis;
+      if (ss.paused) ss.resume();
+      u = new SpeechSynthesisUtterance(text);
+    } catch (e) { return; }
+    const voice = aiState.voice || aiPickVoice();
+    if (voice) {
+      u.voice = voice;
+      u.lang = /^hi/i.test(voice.lang || '') ? voice.lang : (voice.lang || 'hi-IN');
+    } else {
+      u.lang = 'hi-IN';
+    }
+    u.pitch = 1.08;
+    u.rate = 0.9;
+    u.volume = 1;
+
+    aiState.busy = true;
+    aiState.started = false;
+    aiState.current = text;
+    aiDuck(true);
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (aiState.current !== text) return;
+      aiState.busy = false;
+      aiState.started = false;
+      aiState.current = '';
+      aiSetSpeaking(false);
+      clearTimeout(aiState.watchTimer);
+      if (!aiState.muted && aiState.queue.length) {
+        const next = aiState.queue.shift();
+        if (next) { aiSpeakNow(next); return; }
+      }
+      aiDuck(false);
+    };
+    u.onstart = () => {
+      if (settled) return;
+      aiState.started = true;
+      aiSetSpeaking(true);
+    };
+    u.onend = finish;
+    u.onerror = finish;
+
+    try {
+      window.speechSynthesis.speak(u);
+    } catch (e) {
+      console.warn('AI voice speak failed:', e);
+      finish();
+      return;
+    }
+    if (settled || aiState.current !== text) return;
+    clearTimeout(aiState.watchTimer);
+    aiState.watchTimer = setTimeout(() => {
+      if (settled || aiState.current !== text) return;
+      let speakingNow = false;
+      try { speakingNow = !!(window.speechSynthesis && window.speechSynthesis.speaking); } catch (e) {}
+      if (!aiState.started && !speakingNow) {
+        // Speech was blocked (e.g. before first user gesture) — keep it queued for the next gesture.
+        settled = true;
+        aiState.busy = false;
+        aiState.started = false;
+        aiState.current = '';
+        aiSetSpeaking(false);
+        aiDuck(false);
+        if (aiState.queue.indexOf(text) === -1) aiState.queue.unshift(text);
+      }
+    }, 950);
+  }
+
+  function aiSpeak(text, opts) {
+    opts = opts || {};
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
     if (!clean) return;
     aiState.lastSpoken = clean;
-    window.__aiLastSpoken = clean;
     aiState.lastSpokenAt = Date.now();
-    if (aiState.muted) return;
-    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
-    try { window.speechSynthesis.cancel(); } catch (e) {}
-    try {
-      const u = new SpeechSynthesisUtterance(clean);
-      const voice = aiState.voice || aiPickVoice();
-      if (voice) {
-        u.voice = voice;
-        u.lang = /^hi/i.test(voice.lang || '') ? voice.lang : 'hi-IN';
-      } else {
-        u.lang = 'hi-IN';
-      }
-      u.pitch = 1.08;
-      u.rate = 0.9;
-      u.volume = 1;
-      const fab = $('aiFab');
-      const start = () => { aiState.speaking = true; if (fab) fab.classList.add('speaking'); document.body.classList.add('ai-speaking'); };
-      const done = () => { aiState.speaking = false; if (fab) fab.classList.remove('speaking'); document.body.classList.remove('ai-speaking'); };
-      u.onstart = start;
-      u.onend = done;
-      u.onerror = done;
-      window.speechSynthesis.speak(u);
-    } catch (e) { console.warn('AI voice speak failed:', e); }
+    window.__aiLastSpoken = clean;
+    if (aiState.muted || !aiVoiceAvailable()) return;
+
+    if (opts.interrupt && (aiState.busy || aiState.speaking)) {
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+      clearTimeout(aiState.watchTimer);
+      aiState.busy = false;
+      aiState.started = false;
+      aiState.current = '';
+      aiSetSpeaking(false);
+      clearTimeout(aiState.cancelTimer);
+      aiState.cancelTimer = setTimeout(() => {
+        if (aiState.muted) { aiDuck(false); return; }
+        if (aiState.queue.indexOf(clean) === -1) aiState.queue.unshift(clean);
+        aiPumpQueue();
+      }, 70);
+      return;
+    }
+    if (aiState.busy) {
+      if (aiState.current === clean) return;
+      if (aiState.queue[aiState.queue.length - 1] !== clean && aiState.queue.length < 5) aiState.queue.push(clean);
+      return;
+    }
+    if (aiState.queue.length) {
+      if (aiState.queue[aiState.queue.length - 1] !== clean && aiState.queue.length < 5) aiState.queue.push(clean);
+      aiPumpQueue();
+      return;
+    }
+    aiSpeakNow(clean);
   }
 
   function aiUnlock() {
-    if (aiState.unlocked) return;
+    const first = !aiState.unlocked;
     aiState.unlocked = true;
-    if (!('speechSynthesis' in window)) return;
-    try {
-      aiPickVoice();
-      const u = new SpeechSynthesisUtterance(' ');
-      u.volume = 0; u.lang = 'hi-IN'; u.rate = 1; u.pitch = 1;
-      window.speechSynthesis.speak(u);
-    } catch (e) {}
+    if (!aiVoiceAvailable()) return;
+    if (first) {
+      try {
+        aiPickVoice();
+        const ss = window.speechSynthesis;
+        if (ss.paused) ss.resume();
+        if (!aiState.muted && !aiState.busy && !aiState.queue.length) {
+          // Silent warm-up utterance unlocks speech synthesis inside the first user gesture (mobile safe).
+          const w = new SpeechSynthesisUtterance(' ');
+          w.volume = 0; w.lang = 'hi-IN'; w.rate = 1; w.pitch = 1;
+          window.speechSynthesis.speak(w);
+        }
+      } catch (e) {}
+    }
+    if (!aiState.muted) aiPumpQueue();
+  }
+
+  function aiSayContext(key, text, opts) {
+    if (!currentUser || currentOwner || !app || app.classList.contains('hidden')) return;
+    if (!document.body.classList.contains('in-store')) return;
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const k = String(key || clean);
+    const now = Date.now();
+    const minGap = Number((opts && opts.dedupeMs) || 1800);
+    if (aiState.hintKeys[k] && (now - aiState.hintKeys[k]) < minGap) return;
+    aiState.hintKeys[k] = now;
+    aiState.lastEvent = 'context';
+    aiSpeak(clean, opts);
+  }
+
+  function aiSectionObserver(tab) {
+    if (!aiState.greeted) return;
+    if (tab === 'cards') {
+      aiSayContext('section_cards', 'कार्ड सेक्शन खुल गया है। कार्ड खरीदने से पहले वॉलेट में बैलेंस होना चाहिए। कोई कार्ड चुनिए और बाय पर क्लिक कीजिए।');
+    } else if (tab === 'panels') {
+      aiSayContext('section_panels', 'पैनल सेक्शन खुल गया है। मोबाइल या पीसी पैनल चुनिए और बाय पर क्लिक कीजिए।');
+    }
   }
 
   function aiPendingTxns() {
@@ -5097,15 +5326,11 @@ setInterval(refreshLiveStore, 2000);
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(toBottom);
   }
 
-  function aiAddBubble(text, who, actions) {
+  function aiAddBubble(text, who) {
     const box = $('aiMessages'); if (!box) return;
     const el = document.createElement('div');
     el.className = 'ai-msg ai-' + (who === 'user' ? 'user' : 'bot');
-    let html = `<div class="ai-bubble">${escapeHtml(text)}</div>`;
-    if (actions && actions.length) {
-      html += `<div class="ai-acts">${actions.map(a => `<button type="button" class="ai-act" data-ai-act="${a[0]}">${escapeHtml(a[1])}</button>`).join('')}</div>`;
-    }
-    el.innerHTML = html;
+    el.innerHTML = `<div class="ai-bubble">${escapeHtml(text)}</div>`;
     box.appendChild(el);
     aiScrollBottom();
   }
@@ -5114,126 +5339,103 @@ setInterval(refreshLiveStore, 2000);
     const panel = $('aiPanel'); if (!panel) return;
     panel.classList.remove('hidden');
     const fab = $('aiFab'); if (fab) fab.classList.remove('has-alert');
+    const box = $('aiMessages');
     if (!aiState.greeted) {
       aiState.greeted = true;
+      if (aiState.greetTimer) { clearTimeout(aiState.greetTimer); aiState.greetTimer = null; }
       const pending = aiPendingTxns();
-      const ev = pending.length ? 'greet_pending' : 'greet';
-      aiAddBubble(aiText(ev, { count: pending.length }), 'bot', aiActionsFor('greet'));
+      const text = aiText(pending.length ? 'greet_pending' : 'greet', { count: pending.length });
+      aiState.lastGreeting = text;
+      aiAddBubble(text, 'bot');
+    } else if (box && !box.children.length && aiState.lastGreeting) {
+      aiAddBubble(aiState.lastGreeting, 'bot');
     }
     aiScrollBottom();
   }
 
   function aiOnEnter() {
-    if (!currentUser || document.body.classList.contains('in-store') === false) return;
+    if (!currentUser || currentOwner || !app || app.classList.contains('hidden')) return;
+    if (!document.body.classList.contains('in-store')) return;
+    aiState.enterAt = Date.now();
     if (aiState.greetTimer) clearTimeout(aiState.greetTimer);
     if (aiState.greeted) return;
     aiState.greetTimer = setTimeout(() => {
       aiState.greetTimer = null;
-      if (!currentUser || app.classList.contains('hidden')) return;
+      if (!currentUser || currentOwner || !app || app.classList.contains('hidden')) return;
       if (aiState.greeted) return;
       const pending = aiPendingTxns();
-      const ev = pending.length ? 'greet_pending' : 'greet';
-      const text = aiText(ev, { count: pending.length });
+      const text = aiText(pending.length ? 'greet_pending' : 'greet', { count: pending.length });
       aiState.greeted = true;
-      aiAddBubble(text, 'bot', aiActionsFor('greet'));
-      aiOpenPanel();
+      aiState.lastGreeting = text;
       aiSpeak(text);
-    }, 4200);
-  }
-
-  function aiNotify(event, data, opts) {
-    opts = opts || {};
-    const text = aiText(event, data || {});
-    if (!text) return '';
-    const actions = opts.actions || aiActionsFor(event);
-    aiState.lastEvent = event;
-    aiAddBubble(text, 'bot', actions);
-    const shouldOpen = opts.open === true || (opts.open !== false && event !== 'insufficient_balance' && event !== 'payment_pending');
-    if (shouldOpen) {
-      const panel = $('aiPanel');
-      if (panel) panel.classList.remove('hidden');
-      const fab = $('aiFab'); if (fab) fab.classList.remove('has-alert');
-      if (!aiState.greeted) aiState.greeted = true;
-      aiScrollBottom();   // bubble was added while the panel may have been hidden
-    } else {
-      const panel = $('aiPanel');
-      if (panel && !panel.classList.contains('hidden') && (event === 'insufficient_balance' || event === 'payment_pending')) panel.classList.add('hidden');
       const fab = $('aiFab');
       if (fab) {
         fab.classList.add('has-alert');
-        clearTimeout(aiNotify._t);
-        aiNotify._t = setTimeout(() => fab.classList.remove('has-alert'), 6000);
+        clearTimeout(aiOnEnter._t);
+        aiOnEnter._t = setTimeout(() => fab.classList.remove('has-alert'), 5000);
       }
-      if (!aiState.greeted) aiState.greeted = true;
+    }, 3200);
+  }
+
+  function aiNotify(event, data, opts) {
+    const text = aiText(event, data || {});
+    if (!text) return '';
+    aiState.lastEvent = event;
+    aiAddBubble(text, 'bot');
+    if (!aiState.greeted) {
+      aiState.greeted = true;
+      if (aiState.greetTimer) { clearTimeout(aiState.greetTimer); aiState.greetTimer = null; }
+    }
+    const panel = $('aiPanel');
+    if (panel && !panel.classList.contains('hidden')) aiScrollBottom();
+    const fab = $('aiFab');
+    if (fab) {
+      fab.classList.add('has-alert');
+      clearTimeout(aiNotify._t);
+      aiNotify._t = setTimeout(() => fab.classList.remove('has-alert'), 6000);
     }
     aiSpeak(text);
     return text;
   }
   window.aiNotify = aiNotify;
 
-  function aiAction(act) {
-    if (!act) return;
-    try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) {}
-    const panel = $('aiPanel'); if (panel) panel.classList.add('hidden');
-    if (act === 'funds') { if (currentUser) openDeposit(); return; }
-    if (act === 'history' || act === 'txns') { if (currentUser) renderTxns(); return; }
-    if (act === 'orders') { if (currentUser) openOrders(); return; }
-    if (act === 'panels') { openSection('panels'); return; }
-    if (act === 'cards') { openSection('cards'); return; }
-    if (act === 'help') { if (typeof openUserSupport === 'function') openUserSupport(); else if (supportFab) supportFab.click(); return; }
-    if (act === 'close') return;
-  }
-
   function aiAnswer(q) {
     const text = String(q || '').trim();
     const lower = text.toLowerCase();
     const has = (...words) => words.some(w => lower.indexOf(w) !== -1);
     const pending = aiPendingTxns();
-    let reply = '', actions = null;
+    let reply = '';
 
     if (has('pending', 'पेंडिंग', 'utr', 'यूटीआर', 'payment history', 'history', 'हिस्ट्री', 'cancel', 'कैंसिल', 'रद्द', 'transaction', 'ट्रांजैक्शन', 'txn', 'पेमेंट', 'payment')) {
       if (pending.length) {
         reply = `आपके ${pending.length} पेमेंट अभी पेंडिंग ${pending.length > 1 ? 'हैं' : 'है'}। पेमेंट हिस्ट्री खोलिए, यूटीआर नंबर और स्क्रीनशॉट सबमिट कीजिए। अगर पैसे नहीं भेजे हैं तो ट्रांजैक्शन कैंसिल कर दीजिए। अगर पैसे कट गए हैं और वेरीफाई नहीं हुआ है, तो कैंसिल मत कीजिए — यूटीआर सबमिट कीजिए।`;
-        actions = [['history', '⏳ पेमेंट हिस्ट्री खोलें'], ['help', '💬 सपोर्ट']];
       } else {
         reply = 'अभी आपका कोई पेमेंट पेंडिंग नहीं है। अगर आप पैसे जोड़ना चाहते हैं तो ऐड फंड्स पर क्लिक कीजिए। पुराने पेमेंट आप पेमेंट हिस्ट्री में देख सकते हैं।';
-        actions = [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री']];
       }
     } else if (has('add fund', 'addfund', 'deposit', 'डिपॉजिट', 'पैसे डाल', 'पैसे जोड़', 'पैसा जोड़', 'वॉलेट', 'wallet', 'recharge', 'बैलेंस बढ़', 'balance add', 'top up', 'topup', 'ऐड फंड')) {
       reply = 'वॉलेट में पैसे जोड़ने के लिए ऐड फंड्स पर क्लिक कीजिए, दस से पांच हज़ार रुपये तक की राशि डालिए और पे करने के लिए क्लिक कीजिए। पेमेंट सफल होते ही पैसे तुरंत वॉलेट में जुड़ जाएँगे। अगर पेमेंट पेंडिंग दिखे तो पेमेंट हिस्ट्री में यूटीआर और स्क्रीनशॉट सबमिट कीजिए।';
-      actions = [['funds', '💰 ऐड फंड्स खोलें'], ['history', '⏳ पेमेंट हिस्ट्री']];
     } else if (has('card', 'कार्ड', ' cc', 'क्रेडिट कार्ड', 'debit card', 'डेबिट')) {
       reply = 'कार्ड खरीदने के लिए ऊपर कार्ड टैब पर क्लिक कीजिए। कार्ड खरीदने से पहले वॉलेट में उसकी कीमत के बराबर बैलेंस होना चाहिए। खरीदने पर ऑर्डर माय ऑर्डर में आ जाएगा और एडमिन अप्रूवल के बाद कार्ड डिटेल्स वहीं मिल जाएँगी।';
-      actions = [['cards', '💳 कार्ड देखें'], ['funds', '💰 ऐड फंड्स'], ['orders', '📦 माय ऑर्डर']];
-    } else if (has('panel', 'पैनल', ' key', 'की ', ' pc', 'पीसी', 'login', 'लॉगिन', ' mod', 'मॉड', 'buy', 'खरीद')) {
+    } else if (has('panel', 'पैनल', ' key', 'की ', ' pc', 'पीसी', 'login', 'लॉगिन', ' mod', 'मॉड', 'buy', 'खरीद', 'kaise le', 'कैसे लें')) {
       reply = 'पैनल खरीदने के लिए पैनल टैब खोलिए, अपना पैनल चुनिए और बाय पर क्लिक कीजिए। फिर ड्यूरेशन चुनिए — सिर्फ़ वही ड्यूरेशन दिखेंगे जो एडमिन ने सेट किए हैं। वॉलेट से पैसे कटने के बाद पीसी पैनल की लॉगिन आईडी और पासवर्ड तुरंत माय ऑर्डर में मिल जाएगा।';
-      actions = [['panels', '🛡️ पैनल देखें'], ['funds', '💰 ऐड फंड्स'], ['orders', '📦 माय ऑर्डर']];
     } else if (has('order', 'ऑर्डर', 'माय ऑर्डर', 'my order')) {
       reply = 'आपके सारे ऑर्डर और पैनल की लॉगिन डिटेल्स माय ऑर्डर में मिलेंगे। ऑर्डर पेंडिंग हो तो एडमिन जल्द ही डिटेल्स भेज देगा। अगर ऑर्डर रिजेक्ट होता है तो पूरे पैसे वापस वॉलेट में आ जाते हैं।';
-      actions = [['orders', '📦 माय ऑर्डर खोलें'], ['help', '💬 सपोर्ट']];
     } else if (has('price', 'कीमत', 'दाम', 'rate', 'रेट', 'duration', 'ड्यूरेशन', 'kitne', 'कितने', 'rupee', 'रुपये', 'plan', 'प्लान')) {
       reply = 'हर पैनल की कीमत और ड्यूरेशन एडमिन सेट करता है। पैनल पर क्लिक करने पर आपको सिर्फ़ वही ड्यूरेशन दिखेंगे जिनकी कीमत एडमिन ने तय की है। प्रीमियम मेंबर्स को बीस प्रतिशत छूट मिलती है।';
-      actions = [['panels', '🛡️ पैनल देखें'], ['cards', '💳 कार्ड देखें']];
     } else if (has('vip', 'premium', 'प्रीमियम', 'reseller', 'रेसेलर', 'discount', 'छूट', 'badge', 'बैज')) {
       reply = 'प्रीमियम वी आई पी के लिए कुल पांच सौ रुपये डिपॉजिट कीजिए और वॉलेट में एक हज़ार रुपये या उससे ज़्यादा बैलेंस बनाए रखिए। इससे आपको तीस दिन तक बीस प्रतिशत छूट मिलेगी। वॉलेट खाली होने पर प्रीमियम हट सकता है।';
-      actions = [['funds', '💰 ऐड फंड्स'], ['help', '💬 हेल्प']];
-    } else if (has('song', 'music', 'गाना', 'गाने', 'म्यूजिक', 'संगीत', 'player', 'प्लेयर')) {
-      reply = 'संगीत सुनने के लिए स्क्रीन के नीचे बाईं तरफ म्यूजिक प्लेयर पर प्ले बटन दबाइए। एडमिन नए गाने जोड़ता है और वह सभी यूज़र्स को दिखते हैं।';
-      actions = [['panels', '🛡️ पैनल देखें'], ['help', '💬 हेल्प']];
+    } else if (has('song', 'music', 'गाना', 'गाने', 'म्यूजिक', 'संगीत', 'player', 'प्लेयर', 'आवाज़', 'voice')) {
+      reply = 'संगीत आपके लिए अपने आप चल रहा है — स्क्रीन पर कोई प्लेयर नहीं दिखता। गाने एडमिन पैनल से जोड़े या बदले जाते हैं, और आपके फोन और कंप्यूटर दोनों पर वही गाने चलते हैं।';
     } else if (has('refund', 'रिफंड', 'वापस', 'wapas')) {
       reply = 'अगर आपका ऑर्डर रिजेक्ट होता है तो पूरे पैसे अपने आप वॉलेट में वापस आ जाते हैं। पेंडिंग पेमेंट कैंसिल करने पर कोई पैसा नहीं कटता। पैसे कट गए हों और पेमेंट पेंडिंग दिखे तो यूटीआर और स्क्रीनशॉट सबमिट कीजिए।';
-      actions = [['history', '⏳ पेमेंट हिस्ट्री'], ['help', '💬 सपोर्ट']];
     } else if (has('help', 'support', 'मदद', 'सहायता', 'problem', 'प्रॉब्लम', 'समस्या', 'complaint', 'शिकायत', 'ticket', 'टिकट', 'contact')) {
       reply = 'अगर कोई समस्या है तो सपोर्ट बटन दबाइए और अपनी टिकट बनाइए। एडमिन जवाब देगा। पेमेंट की समस्या में यूटीआर नंबर और स्क्रीनशॉट साथ भेजिए।';
-      actions = [['help', '💬 सपोर्ट खोलें'], ['history', '⏳ पेमेंट हिस्ट्री']];
     } else if (has('hello', ' hi', 'hey', 'नमस्ते', 'हेलो', 'हाय', 'namaste', 'good morning', 'good evening') || lower === 'hi') {
       reply = 'नमस्ते! मैं इशू ए आई गाइड हूँ। आप मुझसे पेमेंट, ऐड फंड्स, पैनल, कार्ड या ऑर्डर के बारे में कुछ भी पूछ सकते हैं।';
-      actions = aiActionsFor('greet');
     } else {
-      reply = 'माफ़ कीजिए, मैं समझ नहीं पाई। आप नीचे दिए बटन चुनिए या पूछिए — पेमेंट पेंडिंग, ऐड फंड्स, पैनल, कार्ड, माय ऑर्डर, या सपोर्ट।';
-      actions = [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री'], ['panels', '🛡️ पैनल'], ['help', '💬 सपोर्ट']];
+      reply = 'माफ़ कीजिए, मैं ठीक से समझ नहीं पाई। आप मुझसे पेमेंट पेंडिंग, ऐड फंड्स, पैनल, कार्ड, माय ऑर्डर, रिफंड या सपोर्ट के बारे में पूछिए।';
     }
-    aiAddBubble(reply, 'bot', actions);
+    aiAddBubble(reply, 'bot');
     aiState.lastAnswer = reply;
     window.__aiLastAnswer = reply;
     aiSpeak(reply);
@@ -5242,7 +5444,7 @@ setInterval(refreshLiveStore, 2000);
 
   function initAI() {
     const fab = $('aiFab'), panel = $('aiPanel'), closeBtn = $('aiCloseBtn'), muteBtn = $('aiMuteBtn');
-    const form = $('aiForm'), input = $('aiInput'), msgs = $('aiMessages'), chips = $('aiChips');
+    const form = $('aiForm'), input = $('aiInput');
     if (!fab || !panel) return;
 
     if ('speechSynthesis' in window) {
@@ -5254,9 +5456,10 @@ setInterval(refreshLiveStore, 2000);
       } catch (e) {}
     }
 
-    // Unlock speech synthesis on the very first user gesture (required for PC + mobile autoplay policies)
+    // Unlock speech synthesis on the first user gesture (PC + mobile autoplay policies)
     const unlock = () => aiUnlock();
     document.addEventListener('pointerdown', unlock, { capture: true });
+    document.addEventListener('touchstart', unlock, { capture: true, passive: true });
     document.addEventListener('click', unlock, { capture: true });
     document.addEventListener('keydown', unlock, { capture: true });
 
@@ -5274,11 +5477,17 @@ setInterval(refreshLiveStore, 2000);
       aiUnlock();
       if (panel.classList.contains('hidden')) {
         const first = !aiState.greeted;
-        aiOpenPanel();
         if (first) {
+          if (aiState.greetTimer) { clearTimeout(aiState.greetTimer); aiState.greetTimer = null; }
           const pending = aiPendingTxns();
-          const ev = pending.length ? 'greet_pending' : 'greet';
-          aiSpeak(aiText(ev, { count: pending.length }));
+          const text = aiText(pending.length ? 'greet_pending' : 'greet', { count: pending.length });
+          aiState.lastGreeting = text;
+          aiState.greeted = true;
+          aiAddBubble(text, 'bot');
+          aiOpenPanel();
+          aiSpeak(text);
+        } else {
+          aiOpenPanel();
         }
       } else {
         panel.classList.add('hidden');
@@ -5288,8 +5497,20 @@ setInterval(refreshLiveStore, 2000);
     muteBtn && muteBtn.addEventListener('click', () => {
       aiState.muted = !aiState.muted;
       localStorage.setItem(AI_MUTE_KEY, aiState.muted ? '1' : '0');
-      if (aiState.muted) { try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {} }
-      else aiSpeak('आवाज़ चालू है।');
+      if (aiState.muted) {
+        aiState.queue = [];
+        clearTimeout(aiState.watchTimer);
+        clearTimeout(aiState.cancelTimer);
+        try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+        aiState.busy = false;
+        aiState.started = false;
+        aiState.current = '';
+        aiSetSpeaking(false);
+        aiDuck(false);
+      } else {
+        aiState.unlocked = true;
+        aiSpeak('आवाज़ चालू है। मैं आपकी मदद के लिए तैयार हूँ।');
+      }
       syncMuteUi();
     });
     form && form.addEventListener('submit', e => {
@@ -5298,61 +5519,46 @@ setInterval(refreshLiveStore, 2000);
       const q = ((input && input.value) || '').trim();
       if (!q) return;
       if (input) input.value = '';
-      aiOpenPanel();
+      aiUnlock();
       aiAddBubble(q, 'user');
-      aiUnlock();
       aiAnswer(q);   // synchronous → speech stays inside the user gesture (mobile safe)
-    });
-    chips && chips.addEventListener('click', e => {
-      const chip = e.target.closest('.ai-chip'); if (!chip) return;
-      const key = chip.getAttribute('data-ai');
-      aiUnlock();
-      if (key === 'funds' || key === 'panels' || key === 'cards' || key === 'orders' || key === 'help') { aiAction(key); return; }
-      aiOpenPanel();
-      if (key === 'pending') {
-        aiAddBubble('पेमेंट पेंडिंग', 'user');
-        const pending = aiPendingTxns();
-        let reply, acts;
-        if (pending.length) {
-          reply = `आपके ${pending.length} पेमेंट पेंडिंग ${pending.length > 1 ? 'हैं' : 'है'}। पेमेंट हिस्ट्री खोलिए, यूटीआर और स्क्रीनशॉट सबमिट कीजिए, या ट्रांजैक्शन कैंसिल कर दीजिए।`;
-          acts = [['history', '⏳ पेमेंट हिस्ट्री खोलें'], ['help', '💬 सपोर्ट']];
-        } else {
-          reply = 'अभी कोई पेमेंट पेंडिंग नहीं है। नया पेमेंट करने के लिए ऐड फंड्स पर क्लिक कीजिए।';
-          acts = [['funds', '💰 ऐड फंड्स'], ['history', '⏳ पेमेंट हिस्ट्री']];
-        }
-        aiAddBubble(reply, 'bot', acts);
-        aiSpeak(reply);
-      }
-    });
-    msgs && msgs.addEventListener('click', e => {
-      const b = e.target.closest('[data-ai-act]'); if (!b) return;
-      aiAction(b.getAttribute('data-ai-act'));
     });
   }
 
-  /* Show/hide store-only chrome (music dock + AI guide) and reset AI state on logout/owner pages */
+  /* Show/hide store-only chrome (hidden music + AI guide) and reset AI state on logout/owner pages */
   function syncStoreChrome() {
-    const inStore = !!(currentUser && app && !app.classList.contains('hidden'));
+    const inStore = !!(currentUser && app && !app.classList.contains('hidden') && !currentOwner);
     document.body.classList.toggle('in-store', inStore);
     const fab = $('aiFab');
     if (fab) fab.classList.toggle('hidden', !inStore);
     if (!inStore) {
       const panel = $('aiPanel'); if (panel) panel.classList.add('hidden');
       if (aiState.greetTimer) { clearTimeout(aiState.greetTimer); aiState.greetTimer = null; }
+      clearTimeout(aiState.watchTimer);
+      clearTimeout(aiState.cancelTimer);
+      try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) {}
+      aiState.queue = [];
+      aiState.busy = false;
+      aiState.started = false;
+      aiState.current = '';
+      aiSetSpeaking(false);
+      aiDuck(false);
+      if (fab) fab.classList.remove('has-alert', 'speaking');
       if (aiState.greeted) {
         aiState.greeted = false;
+        aiState.lastGreeting = '';
         const msgs = $('aiMessages'); if (msgs) msgs.innerHTML = '';
       }
-      try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) {}
-      if (music.playing && music.player && typeof music.player.pauseVideo === 'function') { try { music.player.pauseVideo(); } catch (e) {} }
+      aiState.lastSpoken = '';
+      aiState.lastEvent = '';
+      aiState.lastAnswer = '';
+      aiState.hintKeys = {};
       aiState.unlocked = false;
+      musicPause();
+      musicApplyAudible();
     } else {
-      renderMusicUI();
       aiOnEnter();
-      if (currentOwner) {
-        // owner page never shows the store chrome (defensive)
-        if (fab) fab.classList.add('hidden');
-      }
+      musicEnsureAutoPlay();
     }
   }
 

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ISHU STORE XYZ — Premium Panels, Cards & Mods</title>
-<meta name="theme-color" content="#0B0A0F">
+<meta name="theme-color" content="#A3001F">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/img/logo/favicon.png">
 <link rel="icon" type="image/png" sizes="96x96" href="assets/img/logo/favicon-96.png">
 <link rel="apple-touch-icon" href="assets/img/logo/apple-touch-icon.png">
@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://www.youtube.com">
 <link rel="preconnect" href="https://i.ytimg.com">
 <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Cinzel:wght@700;900&family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=35">
+<link rel="stylesheet" href="css/style.css?v=36">
 </head>
 <body>
 
@@ -629,37 +629,8 @@
   Support
 </button>
 
-<!-- ═══════════ YOUTUBE MUSIC DOCK (PC + Mobile) ═══════════ -->
-<div id="musicDock" class="music-dock" data-expanded="false" aria-label="ISHU Music Player">
-  <div class="md-main">
-    <div class="md-thumb" id="mdThumb">
-      <div id="ytPlayerHost" class="md-yt-host"></div>
-      <img id="mdCover" class="md-cover" src="https://i.ytimg.com/vi/m9jNSdGPGjs/hqdefault.jpg" alt="" loading="lazy">
-      <button id="mdPlayBtn" class="md-play" type="button" title="Play / Pause" aria-label="Play or pause music">
-        <svg class="md-ico md-ico-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-        <svg class="md-ico md-ico-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
-      </button>
-    </div>
-    <div class="md-meta">
-      <span class="md-eyebrow"><i class="md-live-dot"></i> ISHU MUSIC</span>
-      <div class="md-title-wrap"><span class="md-title" id="mdTitle">Theme Song — Tap to Play</span></div>
-    </div>
-    <div class="md-controls">
-      <button id="mdPrevBtn" class="md-ctrl" type="button" title="Previous song" aria-label="Previous song">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14l-11-7z"/></svg>
-      </button>
-      <button id="mdNextBtn" class="md-ctrl" type="button" title="Next song" aria-label="Next song">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5l11 7-11 7z"/></svg>
-      </button>
-      <button id="mdExpandBtn" class="md-ctrl md-expand" type="button" title="Expand player" aria-label="Expand player">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 15l6-6 6 6"/></svg>
-      </button>
-    </div>
-  </div>
-  <div class="md-body" id="mdBody">
-    <div class="md-playlist" id="mdPlaylist"></div>
-  </div>
-</div>
+<!-- ═══════════ INVISIBLE YOUTUBE MUSIC (background audio, PC + Mobile) ═══════════ -->
+<div id="ytHiddenHost" class="yt-hidden-host" aria-hidden="true"></div>
 
 <!-- ═══════════ ISHU AI GUIDE (Hindi Female Voice Assistant) ═══════════ -->
 <button id="aiFab" class="ai-fab hidden" type="button" title="ISHU AI Guide — हिन्दी वॉइस असिस्टेंट" aria-label="Open AI Guide">
@@ -685,14 +656,6 @@
     <button id="aiCloseBtn" class="ai-hbtn" type="button" title="Close" aria-label="Close AI Guide">✕</button>
   </header>
   <div id="aiMessages" class="ai-messages" aria-live="polite"></div>
-  <div id="aiChips" class="ai-chips">
-    <button class="ai-chip" type="button" data-ai="funds">💰 Add Funds</button>
-    <button class="ai-chip" type="button" data-ai="panels">🛡️ Panels</button>
-    <button class="ai-chip" type="button" data-ai="cards">💳 Cards</button>
-    <button class="ai-chip" type="button" data-ai="orders">📦 My Orders</button>
-    <button class="ai-chip" type="button" data-ai="pending">⏳ Pending Payment</button>
-    <button class="ai-chip" type="button" data-ai="help">💬 Help</button>
-  </div>
   <form id="aiForm" class="ai-input-row" autocomplete="off">
     <input id="aiInput" class="ai-input" type="text" placeholder="कुछ पूछें... (payment pending, how to buy)" maxlength="200">
     <button type="submit" class="ai-send" title="Send" aria-label="Send">
@@ -839,6 +802,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
 <script src="js/firebase-config.js"></script>
-<script src="js/app.js?v=47"></script>
+<script src="js/app.js?v=48"></script>
 </body>
 </html>
