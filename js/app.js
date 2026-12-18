@@ -264,6 +264,8 @@ const ordersModal   = $('ordersModal');
   const SUPPORT_KEY = 'ishu_support';
   const SUPPORT_TS_KEY = 'ishu_support_ts';
   const MAINT_KEY = 'ishu_maintenance';
+  const SITE_MAINT_KEY = 'ishu_site_maintenance';
+  const MUSIC_OFF_KEY = 'ishu_music_off';
   const SONGS_KEY = 'ishu_songs';
   const SESSION_USER_KEY = 'ishu_session_user';
   const SESSION_OWNER_KEY = 'ishu_session_owner';
@@ -813,6 +815,24 @@ const ordersModal   = $('ordersModal');
         }
       }, err => console.warn('songs sync error:', err));
 
+      // 8. Live Global Site Maintenance Listener (owner can lock/unlock entire website for all customers)
+      fb.fs.collection('system').doc('maintenance').onSnapshot(doc => {
+        if (doc && doc.exists) {
+          const v = doc.data() || {};
+          const cloudTs = Number(v.updatedAt || 0);
+          const local = loadSiteMaint();
+          if (Number(local.updatedAt || 0) > cloudTs) {
+            fb.fs.collection('system').doc('maintenance').set(local).catch(() => {});
+            return;
+          }
+          localStorage.setItem(SITE_MAINT_KEY, JSON.stringify({ enabled: !!v.enabled, updatedAt: cloudTs }));
+          applySiteMaintenance();
+          if (currentOwner) renderOwnerDash();
+        } else if (loadSiteMaint().enabled) {
+          fb.fs.collection('system').doc('maintenance').set(loadSiteMaint()).catch(() => {});
+        }
+      }, err => console.warn('site maintenance sync error:', err));
+
     } catch (e) {
       console.warn('[Firestore] init fail', e);
     }
@@ -879,6 +899,50 @@ const ordersModal   = $('ordersModal');
     if (fb.fs) fb.fs.collection('system').doc('maint').set(data).catch(() => {});
   };
   const isMaintenance = name => !!loadMaint()[name];
+
+  /* ─────────── GLOBAL SITE MAINTENANCE (owner toggle blocks every customer) ─────────── */
+  const loadSiteMaint = () => {
+    try {
+      const v = JSON.parse(localStorage.getItem(SITE_MAINT_KEY) || '{}') || {};
+      return { enabled: !!v.enabled, updatedAt: Number(v.updatedAt || 0) };
+    } catch (e) { return { enabled: false, updatedAt: 0 }; }
+  };
+  const siteMaintOn = () => !!loadSiteMaint().enabled;
+  const saveSiteMaint = enabled => {
+    const data = { enabled: !!enabled, updatedAt: Date.now() };
+    localStorage.setItem(SITE_MAINT_KEY, JSON.stringify(data));
+    if (fb.fs) fb.fs.collection('system').doc('maintenance').set(data).catch(() => {});
+    applySiteMaintenance();
+  };
+  function applySiteMaintenance() {
+    const screen = document.getElementById('siteMaintScreen');
+    const locked = siteMaintOn() && !currentOwner;
+    if (screen) screen.classList.toggle('hidden', !locked);
+    document.body.classList.toggle('site-locked', locked);
+    if (locked) {
+      if (currentUser) {
+        currentUser = null;
+        localStorage.removeItem(SESSION_USER_KEY);
+      }
+      if (loginPage) loginPage.classList.add('hidden');
+      if (app && !app.classList.contains('hidden')) app.classList.add('hidden');
+      if (ownerPage && !ownerPage.classList.contains('hidden')) ownerPage.classList.add('hidden');
+      if (supportFab) supportFab.classList.add('hidden');
+      const fab = $('aiFab'); if (fab) fab.classList.add('hidden');
+      const panel = $('aiPanel'); if (panel) panel.classList.add('hidden');
+      try { closeAllModals(); } catch (e) {}
+      try { syncStoreChrome(); } catch (e) {}
+    } else if (!currentOwner && !currentUser && app && app.classList.contains('hidden')) {
+      if (loginPage) loginPage.classList.remove('hidden');
+    }
+  }
+  window.__toggleSiteMaint = function() {
+    if (!currentOwner) { showToast('Only owner can change maintenance mode'); return; }
+    const next = !siteMaintOn();
+    saveSiteMaint(next);
+    renderOwnerDash();
+    showToast(next ? 'Maintenance ON — poori website customers ke liye band hai' : 'Maintenance OFF — website live hai, customers login kar sakte hain');
+  };
   const TXN_MINUTES = 10;
 
   /* ─────────── Store editor (owner: panel links / photos / cards sold out) ─────────── */
@@ -1059,6 +1123,11 @@ const ordersModal   = $('ordersModal');
   loginPass.addEventListener('keydown', e => { if (e.key === 'Enter') doAuth(); });
 
   async function doAuth() {
+    if (siteMaintOn() && !currentOwner) {
+      applySiteMaintenance();
+      showToast('Sorry! Website under maintenance — please wait');
+      return;
+    }
     const username = (loginName.value || '').trim().toLowerCase();
     const pass = loginPass.value || '';
     if (!username || !pass) { showToast('Username aur password dono daalein'); return; }
@@ -1181,6 +1250,11 @@ const ordersModal   = $('ordersModal');
   }
 
   function processGoogleUserData(data) {
+    if (siteMaintOn() && !currentOwner) {
+      applySiteMaintenance();
+      showToast('Sorry! Website under maintenance — please wait');
+      return;
+    }
     if (!data || !data.email) {
       showToast('Google sign-in failed');
       return;
@@ -1296,6 +1370,13 @@ const ordersModal   = $('ordersModal');
 
   /* ─────────── Enter store ─────────── */
   function enterStore() {
+    if (siteMaintOn() && !currentOwner) {
+      currentUser = null;
+      localStorage.removeItem(SESSION_USER_KEY);
+      applySiteMaintenance();
+      showToast('Sorry! Website under maintenance - please wait');
+      return;
+    }
     if (currentUser && currentUser.username) {
       localStorage.setItem(SESSION_USER_KEY, currentUser.username.toLowerCase());
     }
@@ -1470,6 +1551,7 @@ const ordersModal   = $('ordersModal');
     setAuthMode('login');
     closeAllModals();
     syncStoreChrome();
+    applySiteMaintenance();
     showToast('Logged out');
   }
 
@@ -1478,10 +1560,28 @@ const ordersModal   = $('ordersModal');
   ownerLoginBtn.addEventListener('click', doOwnerLogin);
   [ownerUser, ownerPass, ownerCode].forEach(el => el.addEventListener('keydown', e => { if (e.key === 'Enter') doOwnerLogin(); }));
 
+  const maintOwnerToggle = $('siteMaintOwnerToggle');
+  const maintOwnerLoginBtn = $('maintOwnerLoginBtn');
+  if (maintOwnerToggle) maintOwnerToggle.addEventListener('click', () => {
+    const box = $('siteMaintOwnerBox');
+    if (box) box.classList.toggle('hidden');
+  });
+  if (maintOwnerLoginBtn) maintOwnerLoginBtn.addEventListener('click', () => {
+    doOwnerLoginCreds(($('maintOwnerUser') || {}).value, ($('maintOwnerPass') || {}).value, ($('maintOwnerCode') || {}).value);
+  });
+  ['maintOwnerUser', 'maintOwnerPass', 'maintOwnerCode'].forEach(id => {
+    const el = $(id);
+    if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter' && maintOwnerLoginBtn) maintOwnerLoginBtn.click(); });
+  });
+
   function doOwnerLogin() {
-    const u = (ownerUser.value || '').trim().toLowerCase();
-    const p = ownerPass.value || '';
-    const c = ownerCode.value || '';
+    doOwnerLoginCreds(ownerUser.value, ownerPass.value, ownerCode.value);
+  }
+
+  function doOwnerLoginCreds(uRaw, pRaw, cRaw) {
+    const u = String(uRaw || '').trim().toLowerCase();
+    const p = pRaw || '';
+    const c = cRaw || '';
     if (u !== OWNER_USER || p !== OWNER_PASS) { showToast('Invalid owner credentials'); return; }
     if (c !== OWNER_SEC) { showToast('Security code mismatch — access denied'); return; }
     currentOwner = true;
@@ -1492,8 +1592,11 @@ const ordersModal   = $('ordersModal');
     app.classList.add('hidden');
     ownerPage.classList.remove('hidden');
     ownerUser.value = ownerPass.value = ownerCode.value = '';
+    ['maintOwnerUser', 'maintOwnerPass', 'maintOwnerCode'].forEach(id => { const el = $(id); if (el) el.value = ''; });
+    const mob = $('siteMaintOwnerBox'); if (mob) mob.classList.add('hidden');
     renderOwner('dash');
     syncStoreChrome();
+    applySiteMaintenance();
     showToast('Owner dashboard opened');
   }
 
@@ -1505,6 +1608,7 @@ const ordersModal   = $('ordersModal');
     closeOwnerMenu();
     closeAllModals();
     syncStoreChrome();
+    applySiteMaintenance();
     showToast('Owner logged out');
   });
 
@@ -1555,7 +1659,18 @@ const ordersModal   = $('ordersModal');
     const openTickets = allTickets.filter(t => t.status !== 'RESOLVED');
     const pending = txns.filter(t => t.status === 'pending');
     const recentUsers = Object.values(users).sort((a, b) => (b.wallet || 0) - (a.wallet || 0)).slice(0, 5);
+    const siteMaint = siteMaintOn();
     ownerDash.innerHTML = `
+      <div class="owner-maint-card ${siteMaint ? 'is-on' : ''}">
+        <div class="omc-info">
+          <span class="omc-badge">${siteMaint ? '⛔ MAINTENANCE ON — SITE LOCKED' : '● WEBSITE LIVE'}</span>
+          <strong>Website Maintenance Mode</strong>
+          <p>${siteMaint
+            ? 'Poori website customers ke liye band hai — koi login nahi kar sakta. Turn OFF karte hi website wapas live ho jayegi.'
+            : 'Turn ON karte hi poori website par maintenance screen aa jayegi — customers login nahi kar payenge jab tak aap OFF na karein.'}</p>
+        </div>
+        <button class="btn ${siteMaint ? 'btn-primary' : 'btn-cancel'} omc-btn" type="button" onclick="window.__toggleSiteMaint()">${siteMaint ? 'Turn OFF Maintenance' : 'Turn ON Maintenance'}</button>
+      </div>
       <div class="odash">
         <div class="ostat"><span>${Object.keys(users).length}</span><small>Users</small></div>
         <div class="ostat"><span>${orders.length}</span><small>Orders</small></div>
@@ -4506,6 +4621,10 @@ setInterval(refreshLiveStore, 2000);
       renderOwner('dash');
       return true;
     }
+    if (siteMaintOn()) {
+      localStorage.removeItem(SESSION_USER_KEY);
+      return false;
+    }
     const savedUname = localStorage.getItem(SESSION_USER_KEY);
     if (savedUname) {
       const users = loadUsers();
@@ -4682,9 +4801,12 @@ setInterval(refreshLiveStore, 2000);
       .catch(() => fbTitle);
   }
 
+  const MUSIC_VOLUME = 60;        // balanced background level
+  const MUSIC_DUCK_VOLUME = 16;   // lowered under AI voice
   const music = {
     index: 0, ytReady: false, apiPromise: null, player: null, playerFor: '',
     playing: false, pendingPlay: false, unlocked: false, ducked: false,
+    userOff: localStorage.getItem(MUSIC_OFF_KEY) === '1',
     creating: false, playerPromise: null, errorSkips: 0
   };
   let ytApiResolve = null;
@@ -4713,22 +4835,72 @@ setInterval(refreshLiveStore, 2000);
 
   function musicInStore() {
     return !!(currentUser && app && !app.classList.contains('hidden') && !currentOwner &&
-      document.body.classList.contains('in-store'));
+      !siteMaintOn() && document.body.classList.contains('in-store'));
   }
 
   function musicApplyAudible() {
     const p = music.player;
     if (!p) return;
     try {
+      if (music.userOff) {
+        if (typeof p.pauseVideo === 'function') p.pauseVideo();
+        if (typeof p.mute === 'function') p.mute();
+        if (typeof p.setVolume === 'function') p.setVolume(0);
+        return;
+      }
       if (musicInStore() && music.unlocked) {
         if (typeof p.unMute === 'function') p.unMute();
-        if (typeof p.setVolume === 'function') p.setVolume(music.ducked ? 25 : 100);
+        if (typeof p.setVolume === 'function') p.setVolume(music.ducked ? MUSIC_DUCK_VOLUME : MUSIC_VOLUME);
       } else {
         if (typeof p.mute === 'function') p.mute();
-        if (typeof p.setVolume === 'function') p.setVolume(100);
+        if (typeof p.setVolume === 'function') p.setVolume(MUSIC_VOLUME);
       }
     } catch (e) { console.warn('Music audio sync:', e); }
   }
+
+  function syncMusicToggle() {
+    const btn = document.getElementById('musicToggle');
+    if (!btn) return;
+    const off = !!music.userOff;
+    btn.classList.toggle('hidden', !musicInStore());
+    btn.classList.toggle('is-off', off);
+    btn.setAttribute('aria-pressed', off ? 'false' : 'true');
+    btn.setAttribute('title', off ? 'Music OFF — tap to turn on' : 'Music ON — tap to mute');
+    btn.setAttribute('aria-label', off ? 'Turn background music on' : 'Turn background music off');
+    const onIco = btn.querySelector('.music-on-ico');
+    const offIco = btn.querySelector('.music-off-ico');
+    if (onIco) onIco.classList.toggle('hidden', off);
+    if (offIco) offIco.classList.toggle('hidden', !off);
+  }
+
+  window.__toggleMusic = function() {
+    music.userOff = !music.userOff;
+    try { localStorage.setItem(MUSIC_OFF_KEY, music.userOff ? '1' : '0'); } catch (e) {}
+    const p = music.player;
+    if (music.userOff) {
+      musicPause();
+      try {
+        if (p) {
+          if (typeof p.mute === 'function') p.mute();
+          if (typeof p.setVolume === 'function') p.setVolume(0);
+        }
+      } catch (e) {}
+    } else {
+      music.unlocked = true;
+      if (musicInStore()) {
+        musicEnsureAutoPlay();
+        if (p) {
+          try {
+            if (typeof p.unMute === 'function') p.unMute();
+            if (typeof p.setVolume === 'function') p.setVolume(music.ducked ? MUSIC_DUCK_VOLUME : MUSIC_VOLUME);
+            const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+            if (st !== 1 && st !== 3) p.playVideo();
+          } catch (e) {}
+        }
+      }
+    }
+    syncMusicToggle();
+  };
 
   function musicPause() {
     music.playing = false;
@@ -4766,12 +4938,12 @@ setInterval(refreshLiveStore, 2000);
                 music.playerFor = curSong.youtubeId;
                 try {
                   if (typeof player.mute === 'function') player.mute();
-                  if (typeof player.setVolume === 'function') player.setVolume(100);
-                  if (music.unlocked) {
+                  if (typeof player.setVolume === 'function') player.setVolume(music.userOff ? 0 : MUSIC_VOLUME);
+                  if (music.unlocked && !music.userOff) {
                     if (typeof player.unMute === 'function') player.unMute();
-                    if (typeof player.setVolume === 'function') player.setVolume(music.ducked ? 25 : 100);
+                    if (typeof player.setVolume === 'function') player.setVolume(music.ducked ? MUSIC_DUCK_VOLUME : MUSIC_VOLUME);
                   }
-                  if (musicInStore()) {
+                  if (musicInStore() && !music.userOff) {
                     if (curSong.youtubeId !== song.youtubeId) player.loadVideoById(curSong.youtubeId);
                     else player.playVideo();
                   }
@@ -4819,7 +4991,7 @@ setInterval(refreshLiveStore, 2000);
   }
 
   function musicEnsureAutoPlay() {
-    if (!musicInStore()) return;
+    if (!musicInStore() || music.userOff) return;
     const list = loadSongsWrap().list;
     if (!list.length) { musicPause(); return; }
     if (music.index < 0 || music.index >= list.length) music.index = 0;
@@ -4877,7 +5049,7 @@ setInterval(refreshLiveStore, 2000);
     music.index = ((i % list.length) + list.length) % list.length;
     const song = list[music.index];
     if (!music.player) {
-      if (autoplay) musicEnsureAutoPlay();
+      if (autoplay && !music.userOff) musicEnsureAutoPlay();
       return;
     }
     const p = music.player;
@@ -4886,10 +5058,10 @@ setInterval(refreshLiveStore, 2000);
       music.playing = false;
       try {
         musicApplyAudible();
-        if (autoplay) p.loadVideoById(song.youtubeId);
+        if (autoplay && !music.userOff) p.loadVideoById(song.youtubeId);
         else p.cueVideoById(song.youtubeId);
       } catch (e) { console.warn('Music switch:', e); }
-    } else if (autoplay) {
+    } else if (autoplay && !music.userOff) {
       try {
         musicApplyAudible();
         const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
@@ -4899,6 +5071,7 @@ setInterval(refreshLiveStore, 2000);
   }
 
   function musicUnlock() {
+    if (music.userOff) return;
     music.unlocked = true;
     if (!musicInStore()) return;
     musicEnsureAutoPlay();
@@ -4906,10 +5079,11 @@ setInterval(refreshLiveStore, 2000);
     if (p) {
       try {
         if (music.ducked) {
-          if (typeof p.setVolume === 'function') p.setVolume(25);
+          if (typeof p.unMute === 'function') p.unMute();
+          if (typeof p.setVolume === 'function') p.setVolume(MUSIC_DUCK_VOLUME);
         } else {
           if (typeof p.unMute === 'function') p.unMute();
-          if (typeof p.setVolume === 'function') p.setVolume(100);
+          if (typeof p.setVolume === 'function') p.setVolume(MUSIC_VOLUME);
         }
         const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
         if (st !== 1 && st !== 3) p.playVideo();
@@ -4929,7 +5103,7 @@ setInterval(refreshLiveStore, 2000);
     if (music.index < 0 || music.index >= list.length) music.index = 0;
     const song = list[music.index];
     if (!music.player) {
-      if (musicInStore()) musicEnsureAutoPlay();
+      if (musicInStore() && !music.userOff) musicEnsureAutoPlay();
       return;
     }
     const p = music.player;
@@ -4938,10 +5112,10 @@ setInterval(refreshLiveStore, 2000);
       music.playing = false;
       try {
         musicApplyAudible();
-        if (musicInStore() || opts.force) p.loadVideoById(song.youtubeId);
+        if ((musicInStore() || opts.force) && !music.userOff) p.loadVideoById(song.youtubeId);
         else p.cueVideoById(song.youtubeId);
       } catch (e) { console.warn('Music sync:', e); }
-    } else if (musicInStore() && opts.resume) {
+    } else if (musicInStore() && opts.resume && !music.userOff) {
       try {
         musicApplyAudible();
         const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
@@ -4963,6 +5137,9 @@ setInterval(refreshLiveStore, 2000);
     document.addEventListener('touchstart', unlock, { capture: true, passive: true });
     document.addEventListener('click', unlock, { capture: true });
     document.addEventListener('keydown', unlock, { capture: true });
+    const toggle = document.getElementById('musicToggle');
+    if (toggle) toggle.addEventListener('click', () => window.__toggleMusic());
+    syncMusicToggle();
     loadYouTubeApi();
   }
 
@@ -5148,7 +5325,7 @@ setInterval(refreshLiveStore, 2000);
     music.ducked = !!on;
     const p = music.player;
     if (!p || typeof p.setVolume !== 'function') return;
-    try { p.setVolume(on ? 25 : 100); } catch (e) {}
+    try { p.setVolume(music.userOff ? 0 : (on ? MUSIC_DUCK_VOLUME : MUSIC_VOLUME)); } catch (e) {}
   }
 
   function aiPumpQueue() {
@@ -5425,7 +5602,7 @@ setInterval(refreshLiveStore, 2000);
     } else if (has('vip', 'premium', 'प्रीमियम', 'reseller', 'रेसेलर', 'discount', 'छूट', 'badge', 'बैज')) {
       reply = 'प्रीमियम वी आई पी के लिए कुल पांच सौ रुपये डिपॉजिट कीजिए और वॉलेट में एक हज़ार रुपये या उससे ज़्यादा बैलेंस बनाए रखिए। इससे आपको तीस दिन तक बीस प्रतिशत छूट मिलेगी। वॉलेट खाली होने पर प्रीमियम हट सकता है।';
     } else if (has('song', 'music', 'गाना', 'गाने', 'म्यूजिक', 'संगीत', 'player', 'प्लेयर', 'आवाज़', 'voice')) {
-      reply = 'संगीत आपके लिए अपने आप चल रहा है — स्क्रीन पर कोई प्लेयर नहीं दिखता। गाने एडमिन पैनल से जोड़े या बदले जाते हैं, और आपके फोन और कंप्यूटर दोनों पर वही गाने चलते हैं।';
+      reply = 'संगीत आपके लिए अपने आप चल रहा है — स्क्रीन पर कोई प्लेयर नहीं दिखता। नीचे बाएँ कोने में म्यूजिक आइकन है, उसे दबाकर आप म्यूजिक बंद या चालू कर सकते हैं। गाने एडमिन पैनल से जोड़े या बदले जाते हैं, और आपके फोन और कंप्यूटर दोनों पर वही गाने चलते हैं।';
     } else if (has('refund', 'रिफंड', 'वापस', 'wapas')) {
       reply = 'अगर आपका ऑर्डर रिजेक्ट होता है तो पूरे पैसे अपने आप वॉलेट में वापस आ जाते हैं। पेंडिंग पेमेंट कैंसिल करने पर कोई पैसा नहीं कटता। पैसे कट गए हों और पेमेंट पेंडिंग दिखे तो यूटीआर और स्क्रीनशॉट सबमिट कीजिए।';
     } else if (has('help', 'support', 'मदद', 'सहायता', 'problem', 'प्रॉब्लम', 'समस्या', 'complaint', 'शिकायत', 'ticket', 'टिकट', 'contact')) {
@@ -5527,10 +5704,11 @@ setInterval(refreshLiveStore, 2000);
 
   /* Show/hide store-only chrome (hidden music + AI guide) and reset AI state on logout/owner pages */
   function syncStoreChrome() {
-    const inStore = !!(currentUser && app && !app.classList.contains('hidden') && !currentOwner);
+    const inStore = !!(currentUser && app && !app.classList.contains('hidden') && !currentOwner && !siteMaintOn());
     document.body.classList.toggle('in-store', inStore);
     const fab = $('aiFab');
     if (fab) fab.classList.toggle('hidden', !inStore);
+    syncMusicToggle();
     if (!inStore) {
       const panel = $('aiPanel'); if (panel) panel.classList.add('hidden');
       if (aiState.greetTimer) { clearTimeout(aiState.greetTimer); aiState.greetTimer = null; }
@@ -5575,6 +5753,7 @@ setInterval(refreshLiveStore, 2000);
     loginPage.classList.remove('hidden');
     app.classList.add('hidden');
   }
+  applySiteMaintenance();
 
   setTimeout(hidePreloader, 650);
 

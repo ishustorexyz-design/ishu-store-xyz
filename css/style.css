@@ -3564,7 +3564,16 @@ body::before {
 .tile-tag.sold { background: linear-gradient(135deg, #4A000C, #7A0016) !important; color: #FFD3D3 !important; }
 .mat-chip { background: rgba(255, 209, 102, .14) !important; border-color: rgba(255, 209, 102, .5) !important; color: #FFF1C2 !important; }
 .mat-chip:hover { background: rgba(255, 209, 102, .28) !important; border-color: #FFD166 !important; }
-.tile-play { background: linear-gradient(135deg, #FFD166, #FF8A4C) !important; color: #4A000C !important; }
+.tile-play {
+  background: url('../assets/img/panels/play-button.png') center / contain no-repeat !important;
+  background-color: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, .55)) !important;
+}
+.tile-play:hover { filter: drop-shadow(0 6px 22px rgba(255, 209, 102, .65)) !important; }
 
 /* Modals, forms, lists */
 .modal { background: rgba(56, 0, 13, .78) !important; }
@@ -3724,3 +3733,147 @@ body::before {
   border: 0 !important;
   pointer-events: none !important;
 }
+
+/* Customer-facing music on/off toggle (compact floating icon, bottom-left) */
+.support-fab, .ai-fab, .ai-panel, .music-toggle, #musicToggle { font-family: 'Rajdhani', 'Segoe UI', Arial, sans-serif; }
+.music-toggle {
+  position: fixed !important;
+  left: 18px !important;
+  bottom: 22px !important;
+  z-index: 268 !important;
+  width: 48px !important;
+  height: 48px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  cursor: pointer !important;
+  background: linear-gradient(135deg, #FFD166 0%, #FF9A5C 45%, #FF2442 100%) !important;
+  color: #45000B !important;
+  border: 1px solid rgba(255, 209, 102, .8) !important;
+  box-shadow: 0 10px 26px rgba(60, 0, 14, .5), 0 0 0 4px rgba(255, 209, 102, .16) !important;
+  transition: transform .18s ease, box-shadow .18s ease, filter .18s ease !important;
+}
+.music-toggle:hover { transform: translateY(-2px) scale(1.05) !important; }
+.music-toggle:active { transform: scale(.95) !important; }
+.music-toggle.hidden { display: none !important; }
+.music-toggle .mt-ico { width: 23px !important; height: 23px !important; display: block !important; margin: 0 !important; }
+.music-toggle .mt-ico.hidden { display: none !important; }
+.music-toggle.is-off {
+  background: linear-gradient(135deg, #4E000E, #860017) !important;
+  color: #FFD3D3 !important;
+  border-color: rgba(255, 190, 195, .55) !important;
+  box-shadow: 0 8px 20px rgba(35, 0, 8, .5), 0 0 0 3px rgba(255, 190, 195, .12) !important;
+}
+@media (max-width: 768px) {
+  .music-toggle { left: 12px !important; bottom: 18px !important; width: 44px !important; height: 44px !important; }
+  .music-toggle .mt-ico { width: 21px !important; height: 21px !important; }
+}
+
+/* Owner dashboard: global website maintenance control */
+.owner-maint-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding: 16px 18px; margin-bottom: 18px; border-radius: 16px;
+  background: linear-gradient(150deg, rgba(130, 0, 24, .72), rgba(84, 0, 16, .8)) !important;
+  border: 1px solid rgba(255, 190, 195, .35) !important;
+  box-shadow: 0 12px 30px rgba(35, 0, 8, .35) !important;
+}
+.owner-maint-card.is-on {
+  background: linear-gradient(150deg, rgba(96, 0, 18, .92), rgba(52, 0, 10, .96)) !important;
+  border-color: rgba(255, 209, 102, .65) !important;
+  box-shadow: 0 12px 32px rgba(20, 0, 5, .5), 0 0 26px rgba(255, 46, 77, .32) !important;
+}
+.owner-maint-card .omc-info { display: flex; flex-direction: column; gap: 4px; min-width: 220px; flex: 1 1 300px; }
+.owner-maint-card .omc-badge {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border-radius: 999px; font-size: 10.5px; font-weight: 800; letter-spacing: 1.2px;
+  background: rgba(61, 220, 151, .14); border: 1px solid rgba(61, 220, 151, .45); color: #A7F3CE;
+}
+.owner-maint-card.is-on .omc-badge { background: rgba(255, 209, 102, .16); border-color: rgba(255, 209, 102, .55); color: #FFE9B8; }
+.owner-maint-card strong { color: #FFF8F6 !important; font-size: 16px; letter-spacing: .3px; }
+.owner-maint-card p { color: #FFD3D3 !important; font-size: 12.5px; line-height: 1.5; margin: 0; }
+.owner-maint-card .omc-btn { flex: 0 0 auto; white-space: nowrap; font-weight: 800; }
+
+/* Global maintenance lock screen (blocks every customer login/session) */
+.maint-screen {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 100000 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 22px !important;
+  overflow-y: auto !important;
+  background: radial-gradient(circle at 50% 28%, #D60024 0%, #8C0018 46%, #45000C 100%) !important;
+  color: #FFF8F6 !important;
+  text-align: center !important;
+}
+.maint-screen.hidden { display: none !important; }
+.maint-card {
+  width: min(540px, 100%) !important;
+  margin: auto !important;
+  padding: 34px 26px 28px !important;
+  border-radius: 26px !important;
+  background: linear-gradient(165deg, rgba(176, 0, 34, .97) 0%, rgba(92, 0, 18, .985) 100%) !important;
+  border: 1px solid rgba(255, 209, 102, .5) !important;
+  box-shadow: 0 30px 80px rgba(25, 0, 6, .72), 0 0 52px rgba(255, 46, 77, .35), inset 0 1px 0 rgba(255, 255, 255, .12) !important;
+  animation: maintCardIn .35s cubic-bezier(.2, .8, .25, 1) both;
+}
+@keyframes maintCardIn { from { opacity: 0; transform: translateY(16px) scale(.97); } to { opacity: 1; transform: none; } }
+.maint-logo {
+  width: 86px !important; height: 86px !important; object-fit: contain !important;
+  border-radius: 22px !important; margin: 0 auto 14px !important; display: block !important;
+  border: 1px solid rgba(255, 209, 102, .65) !important;
+  box-shadow: 0 0 26px rgba(255, 209, 102, .38) !important;
+  background: rgba(40, 0, 8, .35) !important;
+}
+.maint-lock-badge {
+  display: inline-flex !important; align-items: center !important; gap: 6px !important;
+  padding: 6px 14px !important; border-radius: 999px !important;
+  background: rgba(255, 209, 102, .14) !important;
+  border: 1px solid rgba(255, 209, 102, .55) !important;
+  color: #FFE9B8 !important;
+  font-size: 10.5px !important; font-weight: 800 !important; letter-spacing: 1.5px !important;
+}
+.maint-card h2 {
+  font-family: 'Cinzel', Georgia, serif !important;
+  font-size: clamp(40px, 9vw, 62px) !important;
+  line-height: 1 !important;
+  margin: 14px 0 6px !important;
+  color: #FFD166 !important;
+  letter-spacing: 3px !important;
+  text-shadow: 0 4px 0 rgba(70, 0, 14, .55), 0 0 28px rgba(255, 209, 102, .45) !important;
+}
+.maint-card h3 {
+  font-family: 'Orbitron', 'Rajdhani', sans-serif !important;
+  font-size: clamp(16px, 4.4vw, 22px) !important;
+  letter-spacing: 1.6px !important;
+  margin: 0 0 14px !important;
+  color: #FFF8F6 !important;
+}
+.maint-msg { margin: 0 0 8px !important; font-size: 14.5px !important; line-height: 1.55 !important; color: #FFE1E1 !important; font-weight: 600 !important; }
+.maint-msg.hi { color: #FFD3D3 !important; font-size: 13.5px !important; }
+.maint-owner-toggle {
+  margin-top: 16px !important;
+  background: rgba(255, 209, 102, .12) !important;
+  border: 1px solid rgba(255, 209, 102, .48) !important;
+  color: #FFE9B8 !important;
+  font-weight: 800 !important;
+}
+.maint-owner-toggle:hover { background: rgba(255, 209, 102, .24) !important; color: #fff !important; }
+.maint-owner-box {
+  margin: 14px auto 0 !important;
+  max-width: 340px !important;
+  padding: 14px !important;
+  border-radius: 16px !important;
+  background: rgba(58, 0, 13, .5) !important;
+  border: 1px solid rgba(255, 190, 195, .35) !important;
+  display: flex !important; flex-direction: column !important; gap: 10px !important;
+  text-align: left !important;
+}
+.maint-owner-box.hidden { display: none !important; }
+.maint-owner-box .login-input { width: 100% !important; margin: 0 !important; }
+.maint-owner-box .auth-submit-btn { margin: 2px 0 0 !important; }
+
+/* Toasts must always stay readable above modals + maintenance screen */
+.toast { z-index: 100001 !important; }
